@@ -46,3 +46,25 @@ class ProviderMultiLocationTests(TestCase):
         emp.refresh_from_db()
         assert emp.location_id == self.b.id
         assert list(emp.employee_locations.values_list("location_id", flat=True)) == [self.a.id]
+
+    def test_edit_form_checks_home_location(self):
+        emp = Employee.objects.create(
+            name="Dr Home", phone="+15125550003",
+            employee_type="PROVIDER", location=self.a,
+        )
+        r = self.client.get(reverse("dashboard:employee_edit", args=[emp.pk]))
+        assert self.a.id in r.context["current_shared"]
+
+    def test_planner_lists_shared_and_home_staff(self):
+        home = Employee.objects.create(
+            name="Dr Home", phone="+15125550004",
+            employee_type="PROVIDER", location=self.b,
+        )
+        shared = Employee.objects.create(
+            name="Front Desk", phone="+15125550005",
+            employee_type="FRONT_DESK",
+        )
+        shared.employee_locations.create(location=self.b)
+        r = self.client.get(reverse("dashboard:weekly_planner"), {"location": self.b.id})
+        names = {e.name for e in r.context["available_employees"]}
+        assert names == {home.name, shared.name}

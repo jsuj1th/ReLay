@@ -200,7 +200,11 @@ def employee_create(request):
 def employee_edit(request, pk):
     emp = get_object_or_404(Employee, pk=pk)
     locations = Location.objects.all()
+    # Home location counts as an assigned location too — the list shows it, so
+    # the checkboxes must as well. Saving skips it (the FK owns it).
     current_shared = list(emp.employee_locations.values_list("location_id", flat=True))
+    if emp.location_id and emp.location_id not in current_shared:
+        current_shared.append(emp.location_id)
 
     if request.method == "POST":
         emp.name = request.POST.get("name", emp.name).strip()
@@ -585,11 +589,13 @@ def weekly_planner(request):
     if location_id:
         try:
             selected_location = get_object_or_404(Location, pk=int(location_id))
+            # Same set the combined schedule assigns from: home location plus
+            # shared staff linked to this location, all employee types.
             available_employees = Employee.objects.filter(
-                location=selected_location,
-                employee_type__in=[Employee.Type.PROVIDER, Employee.Type.MEDICAL_ASSISTANT],
+                Q(location=selected_location)
+                | Q(employee_locations__location=selected_location),
                 is_active=True,
-            ).order_by("name")
+            ).order_by("employee_type", "name").distinct()
         except (ValueError, Location.DoesNotExist):
             pass
 
@@ -600,10 +606,12 @@ def weekly_planner(request):
         # else the employee's home location (shifts created before that existed).
         shifts = Shift.objects.filter(
             Q(location=selected_location)
-            | Q(location__isnull=True, employee__location=selected_location),
+            | Q(location__isnull=True, employee__location=selected_location)
+            | Q(location__isnull=True, employee__location__isnull=True,
+                employee__employee_locations__location=selected_location),
             date__gte=week_start,
             date__lte=week_end,
-        ).select_related("employee").order_by("date", "start_time")
+        ).select_related("employee").order_by("date", "start_time").distinct()
 
         for shift in shifts:
             day_key = shift.date.isoformat()
@@ -617,11 +625,12 @@ def weekly_planner(request):
     leave_ids_by_date = {}     # iso date -> [employee_ids] for JS drop-blocking
     if selected_location:
         leaves = Leave.objects.filter(
-            employee__location=selected_location,
+            Q(employee__location=selected_location)
+            | Q(employee__employee_locations__location=selected_location),
             start_date__lte=week_end,
             end_date__gte=week_start,
             status__in=[Leave.Status.APPROVED, Leave.Status.EXTREME],
-        ).select_related("employee")
+        ).select_related("employee").distinct()
         for lv in leaves:
             d = max(lv.start_date, week_start)
             last = min(lv.end_date, week_end)
