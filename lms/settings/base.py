@@ -25,6 +25,7 @@ INSTALLED_APPS = [
     "apps.dashboard",
     "apps.loyalty",
     "apps.shifts",
+    "apps.tasks",
 ]
 
 MIDDLEWARE = [
@@ -77,6 +78,13 @@ USE_TZ = True
 STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+# Absolute base for links texted to employees. Notifications are also sent from
+# a management command, where there is no request to build a URL from.
+SITE_BASE_URL = env("SITE_BASE_URL", default="http://localhost:8000").rstrip("/")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
