@@ -193,8 +193,10 @@ only**; there is no `MEDIA_ROOT` or media storage backend. Photo proof requires:
 
 - `MEDIA_URL` / `MEDIA_ROOT` in `lms/settings/base.py`, served in local dev.
 - An S3 media backend in `production.py` (`STORAGES["default"]`) with its own
-  prefix, and a local-disk default in `singlebox.py`.
-- `Pillow` added to `requirements.txt` for `ImageField`.
+  prefix. `singlebox.py` already sets a local-disk default.
+
+`Pillow` is already in `requirements.txt`, so `ImageField` needs no new
+dependency.
 
 Uploads are validated by `ImageField` and capped by
 `DATA_UPLOAD_MAX_MEMORY_SIZE`.
