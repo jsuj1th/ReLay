@@ -136,3 +136,69 @@ class TaskNotificationTests(TestCase):
         self.assertIn("Restock room 3", notification.message_body)
         self.assertIn(task.token, notification.message_body)
         self.assertLessEqual(notification.scheduled_send_at, timezone.now())
+
+
+class TaskAdminAlertTests(TestCase):
+    def setUp(self):
+        self.emp = Employee.objects.create(
+            name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
+        )
+        self.task = Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=timezone.localdate(),
+            status=Task.Status.BLOCKED,
+            blocked_reason="Supply closet is locked",
+        )
+
+    def test_blocked_alert_emails_and_texts_active_contacts(self):
+        from unittest.mock import patch
+
+        from apps.messaging.models import AdminContact
+        from apps.tasks.alerts import send_task_admin_alert
+
+        AdminContact.objects.create(
+            name="Manager", email="mgr@example.com", phone="+15559990000",
+            channel=AdminContact.Channel.BOTH, is_active=True,
+        )
+        AdminContact.objects.create(
+            name="Retired", email="old@example.com",
+            channel=AdminContact.Channel.EMAIL, is_active=False,
+        )
+
+        with patch("apps.tasks.alerts.send_sms", return_value=True) as sms:
+            emails, texts = send_task_admin_alert(self.task, "blocked")
+
+        self.assertEqual((emails, texts), (1, 1))
+        sent_text = sms.call_args[0][1]
+        self.assertIn("Ada", sent_text)
+        self.assertIn("Supply closet is locked", sent_text)
+
+    def test_pending_alert_says_overdue_not_blocked(self):
+        from unittest.mock import patch
+
+        from apps.messaging.models import AdminContact
+        from apps.tasks.alerts import send_task_admin_alert
+
+        AdminContact.objects.create(
+            name="Manager", phone="+15559990000",
+            channel=AdminContact.Channel.SMS, is_active=True,
+        )
+        with patch("apps.tasks.alerts.send_sms", return_value=True) as sms:
+            send_task_admin_alert(self.task, "pending")
+
+        sent_text = sms.call_args[0][1]
+        self.assertIn("overdue", sent_text.lower())
+
+    def test_alert_is_skipped_when_admin_alerts_are_off(self):
+        from apps.messaging.models import AdminContact, NotificationSetting
+        from apps.tasks.alerts import send_task_admin_alert
+
+        setting = NotificationSetting.load()
+        setting.leave_alerts_enabled = False
+        setting.save(update_fields=["leave_alerts_enabled"])
+        AdminContact.objects.create(
+            name="Manager", email="mgr@example.com",
+            channel=AdminContact.Channel.EMAIL, is_active=True,
+        )
+
+        self.assertEqual(send_task_admin_alert(self.task, "blocked"), (0, 0))
