@@ -74,3 +74,65 @@ class TaskModelTests(TestCase):
                 title="Restock room 3", employee=self.emp,
                 due_date=tomorrow, series=self.task,
             )
+
+
+class TaskNotificationTests(TestCase):
+    def setUp(self):
+        self.emp = Employee.objects.create(
+            name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
+        )
+
+    def test_assignment_queues_an_sms_containing_the_link(self):
+        from apps.messaging.models import NotificationQueue
+        from apps.messaging.notifications import notify_task_assigned
+
+        task = Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=timezone.localdate() + timedelta(days=3),
+        )
+        notification = notify_task_assigned(task)
+
+        self.assertIsNotNone(notification)
+        self.assertEqual(
+            notification.notification_type,
+            NotificationQueue.NotificationType.TASK_ASSIGNED,
+        )
+        self.assertEqual(notification.related_object_id, task.id)
+        self.assertIn("Restock room 3", notification.message_body)
+        self.assertIn(task.token, notification.message_body)
+
+    def test_task_due_today_sends_immediately(self):
+        from unittest.mock import patch
+
+        from apps.messaging.notifications import notify_task_assigned
+
+        task = Task.objects.create(
+            title="Urgent", employee=self.emp, due_date=timezone.localdate(),
+        )
+        # Patch the sender: an immediate notification really tries to text, and a
+        # populated TELNYX_API_KEY in .env would make the suite send live SMS.
+        with patch("apps.messaging.notifications.send_sms", return_value=True):
+            notification = notify_task_assigned(task)
+        self.assertLessEqual(notification.scheduled_send_at, timezone.now())
+
+    def test_pending_sends_immediately_and_says_it_is_overdue(self):
+        from unittest.mock import patch
+
+        from apps.messaging.models import NotificationQueue
+        from apps.messaging.notifications import notify_task_pending
+
+        task = Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=timezone.localdate() - timedelta(days=1),
+        )
+        with patch("apps.messaging.notifications.send_sms", return_value=True):
+            notification = notify_task_pending(task)
+
+        self.assertEqual(
+            notification.notification_type,
+            NotificationQueue.NotificationType.TASK_PENDING,
+        )
+        self.assertIn("PENDING", notification.message_body)
+        self.assertIn("Restock room 3", notification.message_body)
+        self.assertIn(task.token, notification.message_body)
+        self.assertLessEqual(notification.scheduled_send_at, timezone.now())

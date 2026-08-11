@@ -83,6 +83,8 @@ class NotificationQueue(models.Model):
         LEAVE_APPROVED = "LEAVE_APPROVED", "Leave Approved"
         LEAVE_REJECTED = "LEAVE_REJECTED", "Leave Rejected"
         LEAVE_CANCELLED = "LEAVE_CANCELLED", "Leave Cancelled"
+        TASK_ASSIGNED = "TASK_ASSIGNED", "Task Assigned"
+        TASK_PENDING = "TASK_PENDING", "Task Pending"
 
     employee = models.ForeignKey(
         "accounts.Employee",

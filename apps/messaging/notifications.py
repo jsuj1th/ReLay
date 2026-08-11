@@ -295,6 +295,53 @@ def notify_shift_updated(shift, send_immediately=False):
     )
 
 
+def _task_deadline_label(task):
+    """'Fri, Aug 14' or 'Fri, Aug 14 2:30 PM' when the task has a deadline time."""
+    label = task.due_date.strftime("%a, %b %d")
+    if task.due_time:
+        return f"{label} {task.due_time.strftime('%-I:%M %p')}"
+    return label
+
+
+def notify_task_assigned(task, send_immediately=False):
+    """Text an employee a newly assigned task and its completion link.
+    Tasks due today always send now. Not gated by the shift SMS switch — that
+    toggle is about schedules, and a task with no text is a task nobody sees.
+    """
+    if task.due_date == timezone.localdate():
+        send_immediately = True
+
+    message = (
+        f"Task: {task.title} | due {_task_deadline_label(task)} "
+        f"| mark done: {task.link_url}"
+    )
+
+    return queue_notification(
+        employee=task.employee,
+        notification_type=NotificationQueue.NotificationType.TASK_ASSIGNED,
+        message_body=message,
+        related_object_id=task.id,
+        send_immediately=send_immediately,
+    )
+
+
+def notify_task_pending(task):
+    """Chase an employee whose task is past its deadline. Always sends now —
+    batching a message that is already late defeats the point."""
+    message = (
+        f"PENDING: {task.title} was due {_task_deadline_label(task)} "
+        f"and is still open. Mark done: {task.link_url}"
+    )
+
+    return queue_notification(
+        employee=task.employee,
+        notification_type=NotificationQueue.NotificationType.TASK_PENDING,
+        message_body=message,
+        related_object_id=task.id,
+        send_immediately=True,
+    )
+
+
 def notify_leave_approved(leave, send_immediately=True):
     """Notify employee of approved leave."""
     duration = (leave.end_date - leave.start_date).days + 1
