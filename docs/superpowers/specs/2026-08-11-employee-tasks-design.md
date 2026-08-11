@@ -6,18 +6,38 @@
 ## Problem
 
 Managers need to assign one-off and recurring work to employees, notify them by
-SMS, and see completion status. Employees have no web login, so completion must
-happen through an unauthenticated signed link — the same mechanism the public
-schedule already uses.
+SMS, chase the ones that go past their deadline, and see completion status.
+Employees have no web login, so completion must happen through an
+unauthenticated signed link — the same mechanism the public schedule already
+uses.
+
+## Requirements
+
+1. Any user with an admin dashboard login can create tasks.
+2. Tasks are one-off or recurring (daily / weekly).
+3. Every task has exactly one employee responsible for it.
+4. Assignment sends a notification. SMS now; Teams or email may be added later.
+5. A task still open past its deadline triggers a "pending" notification.
+6. Some tasks keep notifying every 24 hours until they are done.
+7. Recurring tasks notify at a predefined time of day.
+8. A single assignment action can hand the same task to several employees.
 
 ## Scope
 
-In scope: task CRUD on the dashboard, SMS with a completion link, Done / Can't-do
-with optional proof, per-location tagging, daily/weekly recurrence via a
-management command, and a per-employee task section on the employee detail page.
+In scope: task CRUD on the dashboard, bulk assignment to multiple employees,
+SMS on assignment and on overdue, per-task 24-hour nagging, Done / Can't-do with
+optional proof, per-location tagging, recurrence via an hourly management
+command, admin alerts for blocked and overdue tasks, and a per-employee task
+section on the employee detail page.
 
 Out of scope: replying `DONE` over SMS, accept/in-progress states, task
-reassignment, admin-authored custom proof prompts, task comments or threads.
+reassignment, admin-authored custom proof prompts, per-channel employee
+notification preferences, bulk editing.
+
+**No channel abstraction.** Every outbound message funnels through
+`notify_task_assigned` and `notify_task_pending`. Adding Teams or email later is
+a branch inside those two functions. A channel registry built for one channel is
+speculative structure and is deliberately not built.
 
 ## Data model
 
@@ -45,12 +65,16 @@ class Task(models.Model):
     employee       = FK("accounts.Employee", on_delete=CASCADE, related_name="tasks")
     location       = FK("locations.Location", on_delete=SET_NULL, null=True, blank=True)
     due_date       = DateField()
+    due_time       = TimeField(null=True, blank=True)   # blank = end of day
+    notify_time    = TimeField(default=time(8, 0))      # recurring: when it fires
+    nag_until_done = BooleanField(default=False)
     proof          = CharField(choices=Proof.choices,      default=Proof.NONE)
     recurrence     = CharField(choices=Recurrence.choices, default=Recurrence.ONCE, blank=True)
     series         = FK("self", on_delete=CASCADE, null=True, blank=True,
                         related_name="occurrences")
-    status         = CharField(choices=Status.choices, default=Status.OPEN)
-    completed_at   = DateTimeField(null=True, blank=True)
+    status              = CharField(choices=Status.choices, default=Status.OPEN)
+    completed_at        = DateTimeField(null=True, blank=True)
+    pending_notified_at = DateTimeField(null=True, blank=True)
     proof_note     = TextField(blank=True)
     proof_photo    = ImageField(upload_to="task_proof/", null=True, blank=True)
     blocked_reason = TextField(blank=True)
@@ -64,9 +88,26 @@ class Task(models.Model):
 
 **Recurrence without a second model.** A task with `recurrence` set and
 `series=None` is the *series head* — it is itself the first real assigned task.
-Generated occurrences carry `series=<head>`. This avoids a separate
-template model and a second set of admin forms. The unique constraint on
-`(series, due_date)` makes generation idempotent at the database level.
+Generated occurrences carry `series=<head>`. This avoids a separate template
+model and a second set of admin forms. The unique constraint on
+`(series, due_date)` makes generation idempotent at the database level, which is
+what allows an hourly cron.
+
+**Derived properties:**
+
+```python
+@property
+def deadline(self):
+    """Aware datetime the task is late after. No due_time means end of day."""
+
+@property
+def is_overdue(self):
+    """OPEN and past its deadline."""
+```
+
+`pending_notified_at` is dedicated to overdue reminders. It stays null until the
+first pending notification, which is what distinguishes "first time late" (alert
+the admins) from "still late" (nag the employee only).
 
 Migrations live in `apps/tasks/migrations/`.
 
@@ -92,7 +133,7 @@ link's lifetime; recurring occurrences each get their own link.
 
 ## Completion page
 
-`GET /task/<token>/` renders title, description, due date, location, and the
+`GET /task/<token>/` renders title, description, deadline, location, and the
 employee's name, plus two actions:
 
 - **Done** — submits `action=done`. If `task.proof == NOTE`, a non-empty
@@ -102,77 +143,98 @@ employee's name, plus two actions:
 - **Can't do** — submits `action=blocked` with a required non-empty
   `blocked_reason`. Sets `status=BLOCKED`.
 
-If `status != OPEN`, the page shows the recorded outcome (status, timestamp,
-note or reason) instead of the buttons, and POSTs are rejected with the same
-read-only render. This makes a double-tap or a re-opened link harmless.
+If `status != OPEN`, the page shows the recorded outcome instead of the buttons,
+and POSTs are rejected with the same read-only render. A double-tap or a
+re-opened link is harmless.
 
-The view is CSRF-protected via the normal Django form token; it is exempt from
-`login_required`.
+Both terminal states stop all further notification: the pending sweep only looks
+at `OPEN` tasks.
 
-## SMS
+## Notifications
 
-Add to `apps/messaging/notifications.py`, following the `notify_shift_*` family:
+Added to `apps/messaging/notifications.py`, following the `notify_shift_*`
+family and using the existing `queue_notification` pipeline:
 
 ```python
-def notify_task_assigned(task, send_immediately=False):
-    if task.due_date == timezone.localdate():
-        send_immediately = True
-    message = f"Task: {task.title} | due {task.due_date:%a, %b %d} | {link}"
-    return queue_notification(
-        employee=task.employee,
-        notification_type=NotificationQueue.NotificationType.TASK_ASSIGNED,
-        message_body=message,
-        related_object_id=task.id,
-        send_immediately=send_immediately,
-    )
+def notify_task_assigned(task, send_immediately=False)
+def notify_task_pending(task)
 ```
 
-Requires a new `TASK_ASSIGNED` choice on
-`apps.messaging.models.NotificationQueue.NotificationType` (migration).
+Both require new choices on
+`apps.messaging.models.NotificationQueue.NotificationType`: `TASK_ASSIGNED` and
+`TASK_PENDING`.
 
-The link is an absolute URL. Because notifications are also sent from a
-management command with no `request`, build it from `settings.SITE_BASE_URL`
-(new setting, defaulting to the existing local dev host) rather than
-`request.build_absolute_uri`.
+**Timing.** One-off tasks text on save, from the dashboard view — the employee
+gets lead time to plan. Recurring occurrences are created *and* texted at
+`notify_time` on their due date. Consequence: a recurring occurrence does not
+exist as a row until its notify time, so the dashboard shows the series head
+rather than tomorrow's copy. Acceptable for now; a look-ahead is a later change.
 
-**Can't-do alerts.** When a task moves to `BLOCKED`, alert the active
-`AdminContact` rows using the existing fan-out in
-`apps/messaging/leave_alerts.py` — same email/SMS channel handling. Completion
-raises no alert; it is visible on the dashboard.
+**Pending.** A task that is `OPEN` past its `deadline` gets a pending text.
+Without `nag_until_done` that is the only one. With it, one every 24 hours until
+the task leaves `OPEN`. `pending_notified_at` gates both, which is what makes an
+hourly cron safe.
 
-`Task.save()` does not send SMS. Sending is explicit at the call sites (dashboard
-create view, generation command) so tests and bulk edits stay quiet.
+Links are absolute URLs. Because notifications are also sent from a management
+command with no `request`, they are built from `settings.SITE_BASE_URL` (new
+setting) rather than `request.build_absolute_uri`.
 
-## Recurrence generation
+`Task.save()` never sends. Sending is explicit at the call sites — the dashboard
+create view and the hourly command — so tests and bulk edits stay quiet.
 
-`python manage.py generate_tasks [--date YYYY-MM-DD]`, default target date is
-tomorrow.
+## Admin alerts
 
-For each series head (`recurrence != ""`, `series=None`) whose employee is
-active:
+`apps/tasks/alerts.py` exposes `send_task_admin_alert(task, event)` where
+`event` is `"blocked"` or `"pending"`. It fans out to active `AdminContact` rows
+on each contact's chosen channel, reusing the email/SMS handling from
+`apps/messaging/leave_alerts.py`.
 
-1. Skip if the target date is not after the head's `due_date`.
-2. Skip unless the cadence matches — `DAILY` always matches; `WEEKLY` matches
-   when `target.weekday() == head.due_date.weekday()`.
-3. `get_or_create` an occurrence for `(series=head, due_date=target)` copying
-   title, description, employee, location, proof; status `OPEN`.
-4. Call `notify_task_assigned` only for occurrences actually created.
+- **Blocked** — fires when the employee reports they can't do the task.
+- **Pending** — fires on the *first* pending notification only, never on
+  subsequent 24-hour nags. A nagging task would otherwise spam the manager every
+  day it stays open.
 
-The unique constraint plus `get_or_create` makes re-runs safe. No Celery beat
-container is added; the command is wired to cron or an ECS scheduled task at
-deploy time.
+Completion raises no admin alert; it is visible on the dashboard.
+
+## Hourly command
+
+`python manage.py run_tasks [--now YYYY-MM-DDTHH:MM]`, run hourly from cron or
+an EventBridge-scheduled ECS task. One command, two passes:
+
+**Pass 1 — generate and notify recurring occurrences.** For each series head
+whose employee is active: if the cadence matches today (`DAILY` always;
+`WEEKLY` when `today.weekday() == head.due_date.weekday()`), today is after the
+head's own `due_date`, and the current local time is at or past
+`head.notify_time`, `get_or_create` an occurrence for `(series=head,
+due_date=today)` copying title, description, employee, location, due_time,
+notify_time, nag_until_done and proof. Send `notify_task_assigned` only for
+occurrences actually created.
+
+**Pass 2 — pending reminders.** For each `OPEN` task past its `deadline`: if
+`pending_notified_at` is null, send `notify_task_pending`, stamp
+`pending_notified_at`, and fire the admin `"pending"` alert. Otherwise, if
+`nag_until_done` and at least 24 hours have elapsed, send
+`notify_task_pending` and re-stamp. Otherwise skip.
+
+The unique constraint plus `pending_notified_at` makes re-runs no-ops. No Celery
+beat container is added.
 
 ## Dashboard
 
 Views and routes in `apps/dashboard` (`urls.py` + `views.py`), all
-`@login_required`, matching the existing shift views:
+`@login_required` — which satisfies requirement 1: any admin login can assign.
 
 | Route | Name | Purpose |
 |---|---|---|
 | `tasks/` | `dashboard:tasks` | list, filters for status / employee / location |
-| `tasks/new/` | `dashboard:task_create` | create, sends SMS on save |
-| `tasks/<pk>/edit/` | `dashboard:task_edit` | edit |
+| `tasks/new/` | `dashboard:task_create` | create, bulk-assignable, sends SMS on save |
+| `tasks/<pk>/edit/` | `dashboard:task_edit` | edit a single task |
 | `tasks/<pk>/delete/` | `dashboard:task_delete` | delete |
+
+**Bulk assignment.** The create form's employee field is a
+`ModelMultipleChoiceField`; the view loops and creates one independent task per
+selected employee, texting each. The edit form stays single-employee — bulk
+editing is a separate feature and is out of scope.
 
 Templates: `templates/dashboard/tasks.html` and
 `templates/dashboard/task_form.html`, following `shifts.html` /
@@ -198,23 +260,27 @@ only**; there is no `MEDIA_ROOT` or media storage backend. Photo proof requires:
 `Pillow` is already in `requirements.txt`, so `ImageField` needs no new
 dependency.
 
-Uploads are validated by `ImageField` and capped by
-`DATA_UPLOAD_MAX_MEMORY_SIZE`.
-
 ## Tests
 
-`apps/tasks/tests.py`, Django `TestCase`, no new frameworks:
+`apps/tasks/tests.py` and `apps/dashboard/test_tasks_dashboard.py`, Django
+`TestCase`, no new frameworks:
 
 1. A valid token renders the task page; a tampered token returns 404.
 2. `action=done` on a `proof=NONE` task sets `status=DONE` and `completed_at`.
 3. `action=done` on a `proof=NOTE` task with an empty note is rejected and the
    task stays `OPEN`.
-4. `action=blocked` with a reason sets `status=BLOCKED` and fans out to active
-   admin contacts (assert the alert helper was called).
+4. `action=blocked` with a reason sets `status=BLOCKED` and alerts admins.
 5. Posting to an already-`DONE` task does not change `completed_at`.
-6. `generate_tasks` run twice for the same date creates exactly one occurrence
-   and queues exactly one notification.
-7. `generate_tasks` skips a `WEEKLY` head when the weekday does not match.
+6. `deadline` respects `due_time` and falls back to end of day without it.
+7. `run_tasks` creates a recurring occurrence only once its `notify_time` has
+   passed, and creates exactly one across two runs in the same hour.
+8. `run_tasks` skips a `WEEKLY` head when the weekday does not match.
+9. A task past its deadline gets one pending text and one admin alert; a second
+   run sends neither.
+10. A `nag_until_done` task re-notifies after 24 hours but not before, and the
+    admin is alerted only on the first pending.
+11. A `DONE` task past its deadline is never chased.
+12. Bulk assignment to three employees creates three tasks and three texts.
 
 ## Risks
 
@@ -224,6 +290,9 @@ Uploads are validated by `ImageField` and capped by
 - **Series head deletion** cascades to its occurrences. Acceptable — deleting a
   recurring task should end the series — but it is destructive, so the delete
   view warns when occurrences exist.
-- **No scheduler is provisioned by this work.** If `generate_tasks` is never
-  wired to cron, recurring tasks silently stop after the head. Deploy step, not
-  a code step; called out in the implementation plan.
+- **No scheduler is provisioned by this work.** If `run_tasks` is never wired to
+  cron, recurring tasks never generate and nothing is ever chased. Deploy step,
+  not a code step; called out in the implementation plan.
+- **SMS volume.** A `nag_until_done` task texts daily forever until someone acts
+  on it. There is no cap. Deliberate — that is what the flag is for — but it is
+  real money, so the flag defaults off.

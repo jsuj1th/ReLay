@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Let managers assign one-off and recurring tasks to employees, text them a signed link, and record Done (with optional note or photo proof) or Can't-do (with a reason).
+**Goal:** Let managers assign one-off and recurring tasks to one or many employees, text them a signed link, chase the ones that miss their deadline, and record Done (with optional note or photo proof) or Can't-do (with a reason).
 
-**Architecture:** A new Django app `apps.tasks` holds a single `Task` model. Recurring tasks use a self-FK: a task with `recurrence` set and `series=None` is the series head, and a nightly management command clones it forward. Employees have no login, so the completion page is reached through a `django.core.signing` token in the URL — the same trick `public_schedule` already uses. SMS goes out through the existing `queue_notification` pipeline in `apps.messaging`.
+**Architecture:** A new Django app `apps.tasks` holds a single `Task` model. Recurring tasks use a self-FK: a task with `recurrence` set and `series=None` is the series head, and an hourly management command clones it forward at its `notify_time` and chases overdue tasks. Employees have no login, so the completion page is reached through a `django.core.signing` token in the URL — the same trick `public_schedule` already uses. SMS goes out through the existing `queue_notification` pipeline in `apps.messaging`.
 
 **Tech Stack:** Django 5.2, SQLite locally / Postgres in prod, Telnyx SMS via `apps.messaging.sms.send_sms`, Django `TestCase` for tests, Pillow for `ImageField`.
 
@@ -14,10 +14,13 @@
 
 - Python/Django only. Do **not** add any new package to `requirements.txt` — everything needed (Django 5.2.15, django-storages 1.14.6, Pillow 12.3.0) is already installed.
 - Run tests with `python manage.py test <label>`. The default settings module is `lms.settings.local` (set in `manage.py:9`). There is no pytest in this repo — use `django.test.TestCase`.
+- `USE_TZ = True` and `TIME_ZONE = "America/Chicago"`. Any `datetime` built from a `date` plus a `time` must be passed through `timezone.make_aware(...)` before comparison with `timezone.now()`.
+- Never send SMS from `Task.save()`. Sending is always an explicit call at the view or command level.
+- Every test that can reach `apps.messaging.sms.send_sms` must patch it. A populated `TELNYX_API_KEY` in a developer's `.env` would otherwise make the suite send live texts.
+- No channel abstraction. All outbound employee messages go through `notify_task_assigned` and `notify_task_pending`; all admin messages go through `send_task_admin_alert`. Adding Teams or email later is a branch inside those functions — do not build a channel registry.
 - Follow existing code style: 4-space indent, double-quoted strings, module-level `logger = logging.getLogger(__name__)`, `logger.info(...)` on state changes.
 - Mark any deliberate simplification with a `# ponytail:` comment naming the ceiling and the upgrade path. This codebase already uses that convention (see `apps/accounts/models.py:33`, `apps/shifts/models.py:52`).
 - The brand palette used by every template: background `#EAE3D7`, panel `#F1EADD`, border `#E4DACB` / `#D6CBBA`, text `#2B2521`, muted `#9A8D7E`, brand `#8A3A2E`, green `#5F7A52`, alert `#C1440E`. Fonts: `'Spectral', serif` for headings, `'IBM Plex Sans', sans-serif` for body, `'IBM Plex Mono', monospace` for labels.
-- Never send SMS from `Task.save()`. Sending is always an explicit call at the view or command level.
 - Commit after every task, using the `type: subject` message style already in `git log`.
 
 ---
@@ -40,6 +43,7 @@
 - Produces:
   - `apps.tasks.models.Task` with `Task.Proof`, `Task.Recurrence`, `Task.Status` text-choice classes.
   - `Task.token` → `str`, `Task.link_path` → `str` (e.g. `/task/<token>/`), `Task.link_url` → `str` (absolute, using `settings.SITE_BASE_URL`).
+  - `Task.deadline` → aware `datetime`, `Task.is_overdue` → `bool`, `Task.is_recurring_head` → `bool`.
   - `apps.tasks.models.task_from_token(token: str) -> Task | None`.
   - `settings.SITE_BASE_URL` → `str`, `settings.MEDIA_URL` → `str`, `settings.MEDIA_ROOT` → `Path`.
 
@@ -108,7 +112,7 @@ if settings.DEBUG:
 Create `apps/tasks/tests.py`:
 
 ```python
-from datetime import timedelta
+from datetime import time, timedelta
 
 from django.test import TestCase
 from django.utils import timezone
@@ -132,7 +136,11 @@ class TaskModelTests(TestCase):
         self.assertEqual(self.task.status, Task.Status.OPEN)
         self.assertEqual(self.task.proof, Task.Proof.NONE)
         self.assertEqual(self.task.recurrence, Task.Recurrence.ONCE)
+        self.assertEqual(self.task.notify_time, time(8, 0))
+        self.assertFalse(self.task.nag_until_done)
+        self.assertIsNone(self.task.due_time)
         self.assertIsNone(self.task.series)
+        self.assertIsNone(self.task.pending_notified_at)
 
     def test_token_round_trips_to_the_same_task(self):
         self.assertEqual(task_from_token(self.task.token), self.task)
@@ -143,6 +151,28 @@ class TaskModelTests(TestCase):
     def test_link_url_is_absolute_and_contains_the_token(self):
         self.assertTrue(self.task.link_url.startswith("http"))
         self.assertIn(self.task.token, self.task.link_url)
+
+    def test_deadline_without_due_time_is_end_of_day(self):
+        local = timezone.localtime(self.task.deadline)
+        self.assertEqual(local.date(), self.task.due_date)
+        self.assertEqual((local.hour, local.minute), (23, 59))
+
+    def test_deadline_uses_due_time_when_set(self):
+        self.task.due_time = time(14, 30)
+        local = timezone.localtime(self.task.deadline)
+        self.assertEqual((local.hour, local.minute), (14, 30))
+
+    def test_is_overdue_only_for_open_tasks_past_the_deadline(self):
+        yesterday = Task.objects.create(
+            title="Late", employee=self.emp,
+            due_date=timezone.localdate() - timedelta(days=1),
+        )
+        self.assertTrue(yesterday.is_overdue)
+
+        yesterday.status = Task.Status.DONE
+        self.assertFalse(yesterday.is_overdue)
+
+        self.assertFalse(self.task.is_overdue)  # due today, end of day not reached
 
     def test_occurrences_are_unique_per_series_and_date(self):
         from django.db import IntegrityError, transaction
@@ -171,10 +201,12 @@ Create `apps/tasks/models.py`:
 
 ```python
 import logging
+from datetime import datetime, time
 
 from django.conf import settings
 from django.core import signing
 from django.db import models
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +254,18 @@ class Task(models.Model):
         related_name="tasks",
     )
     due_date = models.DateField()
+    due_time = models.TimeField(
+        null=True, blank=True,
+        help_text="Deadline time of day. Blank means end of day.",
+    )
+    notify_time = models.TimeField(
+        default=time(8, 0),
+        help_text="Recurring tasks are created and texted at this time on their due date.",
+    )
+    nag_until_done = models.BooleanField(
+        default=False,
+        help_text="Keep texting every 24 hours after the deadline until it's done.",
+    )
     proof = models.CharField(max_length=10, choices=Proof.choices, default=Proof.NONE)
     recurrence = models.CharField(
         max_length=10, choices=Recurrence.choices, default=Recurrence.ONCE, blank=True,
@@ -236,6 +280,10 @@ class Task(models.Model):
     )
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
     completed_at = models.DateTimeField(null=True, blank=True)
+    # Dedicated to overdue chasing: null means "never chased", which is how the
+    # first pending notification is told apart from the 24-hour nags. Only the
+    # first one alerts the admins.
+    pending_notified_at = models.DateTimeField(null=True, blank=True)
     proof_note = models.TextField(blank=True)
     proof_photo = models.ImageField(upload_to="task_proof/", null=True, blank=True)
     blocked_reason = models.TextField(blank=True)
@@ -256,6 +304,16 @@ class Task(models.Model):
     @property
     def is_recurring_head(self):
         return bool(self.recurrence) and self.series_id is None
+
+    @property
+    def deadline(self):
+        """Aware datetime this task is late after. No due_time means end of day."""
+        naive = datetime.combine(self.due_date, self.due_time or time(23, 59))
+        return timezone.make_aware(naive, timezone.get_current_timezone())
+
+    @property
+    def is_overdue(self):
+        return self.status == self.Status.OPEN and timezone.now() > self.deadline
 
     @property
     def token(self):
@@ -290,7 +348,7 @@ Expected: creates `apps/tasks/migrations/0001_initial.py`.
 - [ ] **Step 7: Run the tests to verify they pass**
 
 Run: `python manage.py test apps.tasks -v 2`
-Expected: PASS, 5 tests.
+Expected: PASS, 8 tests.
 
 - [ ] **Step 8: Register the model in Django admin**
 
@@ -305,7 +363,7 @@ from .models import Task
 @admin.register(Task)
 class TaskAdmin(admin.ModelAdmin):
     list_display = ("title", "employee", "due_date", "status", "recurrence", "location")
-    list_filter = ("status", "recurrence", "proof", "location")
+    list_filter = ("status", "recurrence", "proof", "nag_until_done", "location")
     search_fields = ("title", "employee__name")
     date_hierarchy = "due_date"
 ```
@@ -324,19 +382,22 @@ git commit -m "feat: add Task model, tasks app, and media settings"
 
 ---
 
-### Task 2: SMS notification for a new task
+### Task 2: Assignment and pending SMS
 
 **Files:**
 - Modify: `apps/messaging/models.py:78-84` (the `NotificationType` choices)
 - Modify: `apps/messaging/notifications.py` (add after `notify_shift_updated`, around line 296)
-- Create: `apps/messaging/migrations/00XX_task_assigned_choice.py` (generated)
+- Create: `apps/messaging/migrations/00XX_task_notification_types.py` (generated)
 - Modify: `apps/tasks/tests.py` (append a new test class)
 
 **Interfaces:**
-- Consumes: `Task.title`, `Task.due_date`, `Task.employee`, `Task.link_url` from Task 1; `queue_notification(employee, notification_type, message_body, related_object_id=None, send_immediately=False, batch_window_minutes=10)` from `apps/messaging/notifications.py:25`.
-- Produces: `apps.messaging.notifications.notify_task_assigned(task, send_immediately=False) -> NotificationQueue | None` and the `NotificationQueue.NotificationType.TASK_ASSIGNED` choice.
+- Consumes: `Task.title`, `Task.due_date`, `Task.deadline`, `Task.employee`, `Task.link_url` from Task 1; `queue_notification(employee, notification_type, message_body, related_object_id=None, send_immediately=False, batch_window_minutes=10)` from `apps/messaging/notifications.py:25`.
+- Produces:
+  - `apps.messaging.notifications.notify_task_assigned(task, send_immediately=False) -> NotificationQueue | None`
+  - `apps.messaging.notifications.notify_task_pending(task) -> NotificationQueue | None`
+  - `NotificationQueue.NotificationType.TASK_ASSIGNED` and `.TASK_PENDING`
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing tests**
 
 Append to `apps/tasks/tests.py`:
 
@@ -379,33 +440,64 @@ class TaskNotificationTests(TestCase):
         with patch("apps.messaging.notifications.send_sms", return_value=True):
             notification = notify_task_assigned(task)
         self.assertLessEqual(notification.scheduled_send_at, timezone.now())
+
+    def test_pending_sends_immediately_and_says_it_is_overdue(self):
+        from unittest.mock import patch
+
+        from apps.messaging.models import NotificationQueue
+        from apps.messaging.notifications import notify_task_pending
+
+        task = Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=timezone.localdate() - timedelta(days=1),
+        )
+        with patch("apps.messaging.notifications.send_sms", return_value=True):
+            notification = notify_task_pending(task)
+
+        self.assertEqual(
+            notification.notification_type,
+            NotificationQueue.NotificationType.TASK_PENDING,
+        )
+        self.assertIn("PENDING", notification.message_body)
+        self.assertIn("Restock room 3", notification.message_body)
+        self.assertIn(task.token, notification.message_body)
+        self.assertLessEqual(notification.scheduled_send_at, timezone.now())
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `python manage.py test apps.tasks.tests.TaskNotificationTests -v 2`
 Expected: FAIL — `ImportError: cannot import name 'notify_task_assigned'`.
 
-- [ ] **Step 3: Add the notification type**
+- [ ] **Step 3: Add the notification types**
 
 In `apps/messaging/models.py`, inside `NotificationQueue.NotificationType`, add after the `LEAVE_CANCELLED` line:
 
 ```python
         TASK_ASSIGNED = "TASK_ASSIGNED", "Task Assigned"
+        TASK_PENDING = "TASK_PENDING", "Task Pending"
 ```
 
-`notification_type` is `max_length=20` and `"TASK_ASSIGNED"` is 13 characters, so the column does not need widening.
+`notification_type` is `max_length=20` and the longest new value is 13 characters, so the column does not need widening.
 
 - [ ] **Step 4: Generate the migration**
 
 Run: `python manage.py makemigrations messaging`
 Expected: a new migration altering `notificationqueue.notification_type` choices.
 
-- [ ] **Step 5: Write the notification helper**
+- [ ] **Step 5: Write the notification helpers**
 
 In `apps/messaging/notifications.py`, add after `notify_shift_updated` (immediately before `notify_leave_approved`):
 
 ```python
+def _task_deadline_label(task):
+    """'Fri, Aug 14' or 'Fri, Aug 14 2:30 PM' when the task has a deadline time."""
+    label = task.due_date.strftime("%a, %b %d")
+    if task.due_time:
+        return f"{label} {task.due_time.strftime('%-I:%M %p')}"
+    return label
+
+
 def notify_task_assigned(task, send_immediately=False):
     """Text an employee a newly assigned task and its completion link.
     Tasks due today always send now. Not gated by the shift SMS switch — that
@@ -415,7 +507,7 @@ def notify_task_assigned(task, send_immediately=False):
         send_immediately = True
 
     message = (
-        f"Task: {task.title} | due {task.due_date.strftime('%a, %b %d')} "
+        f"Task: {task.title} | due {_task_deadline_label(task)} "
         f"| mark done: {task.link_url}"
     )
 
@@ -426,6 +518,23 @@ def notify_task_assigned(task, send_immediately=False):
         related_object_id=task.id,
         send_immediately=send_immediately,
     )
+
+
+def notify_task_pending(task):
+    """Chase an employee whose task is past its deadline. Always sends now —
+    batching a message that is already late defeats the point."""
+    message = (
+        f"PENDING: {task.title} was due {_task_deadline_label(task)} "
+        f"and is still open. Mark done: {task.link_url}"
+    )
+
+    return queue_notification(
+        employee=task.employee,
+        notification_type=NotificationQueue.NotificationType.TASK_PENDING,
+        message_body=message,
+        related_object_id=task.id,
+        send_immediately=True,
+    )
 ```
 
 `NotificationQueue` and `timezone` are already imported at the top of that module.
@@ -433,18 +542,18 @@ def notify_task_assigned(task, send_immediately=False):
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `python manage.py test apps.tasks -v 2`
-Expected: PASS, 7 tests.
+Expected: PASS, 11 tests.
 
 - [ ] **Step 7: Commit**
 
 ```bash
 git add apps/messaging apps/tasks/tests.py
-git commit -m "feat: text employees their assigned tasks with a completion link"
+git commit -m "feat: task assignment and pending SMS notifications"
 ```
 
 ---
 
-### Task 3: Admin alert when an employee can't do a task
+### Task 3: Admin alerts for blocked and pending tasks
 
 **Files:**
 - Create: `apps/tasks/alerts.py`
@@ -452,16 +561,16 @@ git commit -m "feat: text employees their assigned tasks with a completion link"
 
 **Interfaces:**
 - Consumes: `apps.messaging.models.AdminContact` (with its `wants_email` / `wants_sms` properties) and `NotificationSetting.load()`; `apps.messaging.sms.send_sms(to, text) -> bool`.
-- Produces: `apps.tasks.alerts.send_task_blocked_alert(task) -> tuple[int, int]` returning `(emails_sent, texts_sent)`.
+- Produces: `apps.tasks.alerts.send_task_admin_alert(task, event) -> tuple[int, int]` returning `(emails_sent, texts_sent)`. `event` is the string `"blocked"` or `"pending"`.
 
-This mirrors `send_leave_alert` in `apps/messaging/leave_alerts.py:47`. It is a plain function called from the view, **not** a signal — unlike leaves, tasks change status from exactly one place.
+This mirrors `send_leave_alert` in `apps/messaging/leave_alerts.py:47`. It is a plain function called from the view and the command, **not** a signal — unlike leaves, tasks change status from exactly two known places.
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing tests**
 
 Append to `apps/tasks/tests.py`:
 
 ```python
-class TaskBlockedAlertTests(TestCase):
+class TaskAdminAlertTests(TestCase):
     def setUp(self):
         self.emp = Employee.objects.create(
             name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
@@ -473,11 +582,11 @@ class TaskBlockedAlertTests(TestCase):
             blocked_reason="Supply closet is locked",
         )
 
-    def test_alert_emails_and_texts_active_contacts(self):
+    def test_blocked_alert_emails_and_texts_active_contacts(self):
         from unittest.mock import patch
 
         from apps.messaging.models import AdminContact
-        from apps.tasks.alerts import send_task_blocked_alert
+        from apps.tasks.alerts import send_task_admin_alert
 
         AdminContact.objects.create(
             name="Manager", email="mgr@example.com", phone="+15559990000",
@@ -489,16 +598,32 @@ class TaskBlockedAlertTests(TestCase):
         )
 
         with patch("apps.tasks.alerts.send_sms", return_value=True) as sms:
-            emails, texts = send_task_blocked_alert(self.task)
+            emails, texts = send_task_admin_alert(self.task, "blocked")
 
         self.assertEqual((emails, texts), (1, 1))
         sent_text = sms.call_args[0][1]
         self.assertIn("Ada", sent_text)
         self.assertIn("Supply closet is locked", sent_text)
 
+    def test_pending_alert_says_overdue_not_blocked(self):
+        from unittest.mock import patch
+
+        from apps.messaging.models import AdminContact
+        from apps.tasks.alerts import send_task_admin_alert
+
+        AdminContact.objects.create(
+            name="Manager", phone="+15559990000",
+            channel=AdminContact.Channel.SMS, is_active=True,
+        )
+        with patch("apps.tasks.alerts.send_sms", return_value=True) as sms:
+            send_task_admin_alert(self.task, "pending")
+
+        sent_text = sms.call_args[0][1]
+        self.assertIn("overdue", sent_text.lower())
+
     def test_alert_is_skipped_when_admin_alerts_are_off(self):
         from apps.messaging.models import AdminContact, NotificationSetting
-        from apps.tasks.alerts import send_task_blocked_alert
+        from apps.tasks.alerts import send_task_admin_alert
 
         setting = NotificationSetting.load()
         setting.leave_alerts_enabled = False
@@ -508,12 +633,12 @@ class TaskBlockedAlertTests(TestCase):
             channel=AdminContact.Channel.EMAIL, is_active=True,
         )
 
-        self.assertEqual(send_task_blocked_alert(self.task), (0, 0))
+        self.assertEqual(send_task_admin_alert(self.task, "blocked"), (0, 0))
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `python manage.py test apps.tasks.tests.TaskBlockedAlertTests -v 2`
+Run: `python manage.py test apps.tasks.tests.TaskAdminAlertTests -v 2`
 Expected: FAIL — `ModuleNotFoundError: No module named 'apps.tasks.alerts'`.
 
 - [ ] **Step 3: Write the alert module**
@@ -521,11 +646,12 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'apps.tasks.alerts'`.
 Create `apps/tasks/alerts.py`:
 
 ```python
-"""Tell the admin contacts when an employee says they can't do a task.
+"""Tell the admin contacts when a task goes wrong — the employee can't do it, or
+it blew past its deadline.
 
 Mirrors apps/messaging/leave_alerts.py, but is called directly from the
-completion view rather than from a signal: a task's status changes in exactly
-one place.
+completion view and the hourly command rather than from a signal: a task's
+status changes in exactly two known places.
 """
 import logging
 
@@ -536,9 +662,19 @@ from apps.messaging.sms import send_sms
 
 logger = logging.getLogger(__name__)
 
+HEADLINES = {
+    "blocked": "Task blocked",
+    "pending": "Task overdue",
+}
 
-def send_task_blocked_alert(task):
+
+def send_task_admin_alert(task, event):
     """Notify every active admin contact. Returns (emails_sent, texts_sent).
+
+    `event` is "blocked" or "pending". Callers fire "pending" only on the first
+    overdue notification, never on the 24-hour nags — otherwise a nagging task
+    mails the manager every single day.
+
     ponytail: reuses the existing leave_alerts_enabled switch as the single
     "alert the admins" master toggle; give tasks their own flag if the two ever
     need to be turned off independently.
@@ -548,18 +684,21 @@ def send_task_blocked_alert(task):
     if not NotificationSetting.load().leave_alerts_enabled:
         return 0, 0
 
+    headline = HEADLINES.get(event, "Task update")
+    detail = task.blocked_reason if event == "blocked" else "Still open past its deadline."
+
     contacts = AdminContact.objects.filter(is_active=True)
-    subject = f"[Relay] Task blocked — {task.employee.name}"
+    subject = f"[Relay] {headline} — {task.employee.name}"
     body = "\n".join([
         f"Employee: {task.employee.name}",
         f"Task:     {task.title}",
-        f"Due:      {task.due_date:%b %d, %Y}",
+        f"Due:      {task.due_date:%b %d, %Y}" + (f" {task.due_time:%I:%M %p}" if task.due_time else ""),
         f"Location: {task.location.name if task.location else '—'}",
-        f"Reason:   {task.blocked_reason or '—'}",
+        f"Detail:   {detail or '—'}",
     ])
     sms_text = (
-        f"RELAY: {task.employee.name} can't do \"{task.title}\" "
-        f"(due {task.due_date:%b %d}). Reason: {task.blocked_reason or '—'}"
+        f"RELAY: {headline.lower()} — {task.employee.name}, \"{task.title}\" "
+        f"(due {task.due_date:%b %d}). {detail or ''}".strip()
     )
 
     emails = [c.email for c in contacts if c.wants_email]
@@ -567,7 +706,7 @@ def send_task_blocked_alert(task):
         try:
             send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, emails, fail_silently=False)
         except Exception as e:  # a mail outage must never break the employee's submit
-            logger.error("Task blocked alert email failed (task=%s): %s", task.pk, e)
+            logger.error("Task %s alert email failed (task=%s): %s", event, task.pk, e)
             emails = []
 
     texts = 0
@@ -575,20 +714,20 @@ def send_task_blocked_alert(task):
         if contact.wants_sms and send_sms(contact.phone, sms_text):
             texts += 1
 
-    logger.info("Task blocked alert: task=%s emails=%d texts=%d", task.pk, len(emails), texts)
+    logger.info("Task %s alert: task=%s emails=%d texts=%d", event, task.pk, len(emails), texts)
     return len(emails), texts
 ```
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `python manage.py test apps.tasks -v 2`
-Expected: PASS, 9 tests.
+Expected: PASS, 14 tests.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add apps/tasks/alerts.py apps/tasks/tests.py
-git commit -m "feat: alert admin contacts when a task is marked can't-do"
+git commit -m "feat: alert admin contacts on blocked and overdue tasks"
 ```
 
 ---
@@ -602,7 +741,7 @@ git commit -m "feat: alert admin contacts when a task is marked can't-do"
 - Modify: `apps/tasks/tests.py` (append a new test class)
 
 **Interfaces:**
-- Consumes: `task_from_token(token)`, `Task.Status`, `Task.Proof` from Task 1; `send_task_blocked_alert(task)` from Task 3.
+- Consumes: `task_from_token(token)`, `Task.Status`, `Task.Proof` from Task 1; `send_task_admin_alert(task, event)` from Task 3.
 - Produces: `apps.tasks.views.task_page(request, token)` served at the URL name `task_page` (path `/task/<str:token>/`).
 
 - [ ] **Step 1: Write the failing tests**
@@ -663,12 +802,12 @@ class TaskPageTests(TestCase):
         from unittest.mock import patch
 
         task = self.make()
-        with patch("apps.tasks.views.send_task_blocked_alert") as alert:
+        with patch("apps.tasks.views.send_task_admin_alert") as alert:
             self.client.post(task.link_path, {"action": "blocked", "blocked_reason": "Closet locked"})
         task.refresh_from_db()
         self.assertEqual(task.status, Task.Status.BLOCKED)
         self.assertEqual(task.blocked_reason, "Closet locked")
-        alert.assert_called_once()
+        alert.assert_called_once_with(task, "blocked")
 
     def test_blocked_requires_a_reason(self):
         task = self.make()
@@ -689,6 +828,8 @@ class TaskPageTests(TestCase):
         self.assertEqual(task.completed_at, first_completed_at)
 ```
 
+`alert.assert_called_once_with(task, "blocked")` compares by primary key, since Django model equality is pk-based — the view's instance and the test's are equal.
+
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `python manage.py test apps.tasks.tests.TaskPageTests -v 2`
@@ -705,7 +846,7 @@ from django.http import Http404
 from django.shortcuts import render
 from django.utils import timezone
 
-from .alerts import send_task_blocked_alert
+from .alerts import send_task_admin_alert
 from .models import Task, task_from_token
 
 logger = logging.getLogger(__name__)
@@ -750,12 +891,12 @@ def task_page(request, token):
                 task.blocked_reason = reason
                 task.save()
                 logger.info("Task blocked: id=%s employee=%s", task.pk, task.employee.name)
-                send_task_blocked_alert(task)
+                send_task_admin_alert(task, "blocked")
 
     return render(request, "tasks/task_page.html", {"task": task, "error": error})
 ```
 
-A POST to an already-actioned task falls through to a plain re-render of the recorded outcome — a double tap or a re-opened link is harmless.
+A POST to an already-actioned task falls through to a plain re-render of the recorded outcome — a double tap or a re-opened link is harmless. Both terminal states also stop the pending sweep, which only looks at `OPEN` tasks.
 
 - [ ] **Step 4: Route the URL**
 
@@ -800,6 +941,7 @@ Create `templates/tasks/task_page.html`. This is a standalone page, not a dashbo
     .primary { background:#5F7A52; color:#FBF9F4; border-color:#5F7A52; }
     .secondary { background:transparent; color:#8A3A2E; border-color:#D6CBBA; }
     .error { background:#C1440E; color:#FBF9F4; padding:10px 12px; margin-bottom:16px; }
+    .late { color:#C1440E; font-weight:600; }
     .outcome { border-top:1px solid #E4DACB; margin-top:20px; padding-top:16px; }
   </style>
 </head>
@@ -807,7 +949,11 @@ Create `templates/tasks/task_page.html`. This is a standalone page, not a dashbo
   <div class="card">
     <span class="label">Task for {{ task.employee.name }}</span>
     <h1>{{ task.title }}</h1>
-    <div style="color:#9A8D7E;">Due {{ task.due_date|date:"D, M j" }}{% if task.location %} · {{ task.location.name }}{% endif %}</div>
+    <div style="color:#9A8D7E;">
+      Due {{ task.due_date|date:"D, M j" }}{% if task.due_time %} at {{ task.due_time|time:"g:i A" }}{% endif %}
+      {% if task.location %} · {{ task.location.name }}{% endif %}
+      {% if task.is_overdue %}<span class="late"> · overdue</span>{% endif %}
+    </div>
     {% if task.description %}<p class="desc">{{ task.description }}</p>{% endif %}
 
     {% if task.status == "OPEN" %}
@@ -841,7 +987,7 @@ Create `templates/tasks/task_page.html`. This is a standalone page, not a dashbo
           <strong style="color:#C1440E;">Reported as can't do</strong>
           <p class="desc">{{ task.blocked_reason }}</p>
         {% endif %}
-        <p style="color:#9A8D7E;font-size:14px;">Nothing else to do here — your manager can see this.</p>
+        <p style="color:#9A8D7E;font-size:14px;">Nothing else to do here — your manager can see this, and you won't be texted about it again.</p>
       </div>
     {% endif %}
   </div>
@@ -852,7 +998,7 @@ Create `templates/tasks/task_page.html`. This is a standalone page, not a dashbo
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `python manage.py test apps.tasks -v 2`
-Expected: PASS, 18 tests.
+Expected: PASS, 23 tests.
 
 - [ ] **Step 7: Check the page by hand**
 
@@ -869,146 +1015,265 @@ git commit -m "feat: employee task completion page behind a signed link"
 
 ---
 
-### Task 5: `generate_tasks` management command
+### Task 5: `run_tasks` hourly command — recurrence and overdue chasing
 
 **Files:**
 - Create: `apps/tasks/management/__init__.py`
 - Create: `apps/tasks/management/commands/__init__.py`
-- Create: `apps/tasks/management/commands/generate_tasks.py`
-- Modify: `apps/tasks/tests.py` (append a new test class)
+- Create: `apps/tasks/management/commands/run_tasks.py`
+- Modify: `apps/tasks/tests.py` (append two new test classes)
+- Modify: `docs/DEPLOY_RUNBOOK.md`
 
 **Interfaces:**
-- Consumes: `Task`, `Task.Recurrence`, `Task.Status` from Task 1; `notify_task_assigned(task)` from Task 2.
-- Produces: the command `python manage.py generate_tasks [--date YYYY-MM-DD]`.
+- Consumes: `Task`, `Task.Recurrence`, `Task.Status`, `Task.deadline` from Task 1; `notify_task_assigned(task)` and `notify_task_pending(task)` from Task 2; `send_task_admin_alert(task, event)` from Task 3.
+- Produces: the command `python manage.py run_tasks [--now YYYY-MM-DDTHH:MM]`.
 
-- [ ] **Step 1: Write the failing tests**
+The `--now` flag exists so tests can drive the clock without a freezing library. Production never passes it.
+
+- [ ] **Step 1: Write the failing recurrence tests**
 
 Append to `apps/tasks/tests.py`:
 
 ```python
-class GenerateTasksCommandTests(TestCase):
+class RunTasksRecurrenceTests(TestCase):
     def setUp(self):
         self.emp = Employee.objects.create(
             name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
         )
         self.today = timezone.localdate()
-        self.tomorrow = self.today + timedelta(days=1)
+        self.yesterday = self.today - timedelta(days=1)
 
-    def run_command(self, target):
+    def run_at(self, day, hour, minute=0):
+        """Run the command as if the local clock read `day` at `hour:minute`."""
         from unittest.mock import patch
 
         from django.core.management import call_command
 
-        with patch(
-            "apps.tasks.management.commands.generate_tasks.notify_task_assigned"
-        ) as notify:
-            call_command("generate_tasks", "--date", target.isoformat())
-        return notify
+        stamp = f"{day.isoformat()}T{hour:02d}:{minute:02d}"
+        with patch("apps.tasks.management.commands.run_tasks.notify_task_assigned") as assigned, \
+             patch("apps.tasks.management.commands.run_tasks.notify_task_pending") as pending, \
+             patch("apps.tasks.management.commands.run_tasks.send_task_admin_alert") as alert:
+            call_command("run_tasks", "--now", stamp)
+        return assigned, pending, alert
 
-    def test_daily_head_creates_one_occurrence_and_one_sms(self):
-        head = Task.objects.create(
+    def make_head(self, recurrence, notify_hour=8, due_date=None):
+        return Task.objects.create(
             title="Open the clinic", employee=self.emp,
-            due_date=self.today, recurrence=Task.Recurrence.DAILY,
+            due_date=due_date or self.yesterday,
+            recurrence=recurrence,
+            notify_time=time(notify_hour, 0),
         )
-        notify = self.run_command(self.tomorrow)
 
+    def test_daily_head_fires_once_its_notify_time_has_passed(self):
+        head = self.make_head(Task.Recurrence.DAILY, notify_hour=8)
+
+        self.run_at(self.today, 7)
+        self.assertEqual(head.occurrences.count(), 0)
+
+        assigned, _, _ = self.run_at(self.today, 9)
         occurrences = head.occurrences.all()
         self.assertEqual(occurrences.count(), 1)
-        self.assertEqual(occurrences[0].due_date, self.tomorrow)
+        self.assertEqual(occurrences[0].due_date, self.today)
         self.assertEqual(occurrences[0].title, "Open the clinic")
         self.assertEqual(occurrences[0].status, Task.Status.OPEN)
         self.assertEqual(occurrences[0].recurrence, Task.Recurrence.ONCE)
-        self.assertEqual(notify.call_count, 1)
+        self.assertEqual(assigned.call_count, 1)
 
-    def test_running_twice_is_idempotent(self):
-        head = Task.objects.create(
-            title="Open the clinic", employee=self.emp,
-            due_date=self.today, recurrence=Task.Recurrence.DAILY,
-        )
-        self.run_command(self.tomorrow)
-        notify = self.run_command(self.tomorrow)
+    def test_a_second_run_the_same_day_creates_nothing(self):
+        head = self.make_head(Task.Recurrence.DAILY, notify_hour=8)
+        self.run_at(self.today, 9)
+        assigned, _, _ = self.run_at(self.today, 10)
 
         self.assertEqual(head.occurrences.count(), 1)
-        self.assertEqual(notify.call_count, 0)
+        self.assertEqual(assigned.call_count, 0)
 
-    def test_weekly_head_is_skipped_on_a_non_matching_weekday(self):
+    def test_occurrences_inherit_the_heads_settings(self):
         head = Task.objects.create(
-            title="Deep clean", employee=self.emp,
-            due_date=self.today, recurrence=Task.Recurrence.WEEKLY,
+            title="Deep clean", employee=self.emp, due_date=self.yesterday,
+            recurrence=Task.Recurrence.DAILY, notify_time=time(6, 0),
+            due_time=time(17, 0), nag_until_done=True, proof=Task.Proof.PHOTO,
+            description="Both treatment rooms",
         )
-        self.run_command(self.tomorrow)
+        self.run_at(self.today, 7)
+        occurrence = head.occurrences.get()
+        self.assertEqual(occurrence.due_time, time(17, 0))
+        self.assertEqual(occurrence.notify_time, time(6, 0))
+        self.assertTrue(occurrence.nag_until_done)
+        self.assertEqual(occurrence.proof, Task.Proof.PHOTO)
+        self.assertEqual(occurrence.description, "Both treatment rooms")
+
+    def test_weekly_head_only_fires_on_its_weekday(self):
+        head = self.make_head(
+            Task.Recurrence.WEEKLY, due_date=self.today - timedelta(days=7),
+        )
+        self.run_at(self.today + timedelta(days=1), 9)
         self.assertEqual(head.occurrences.count(), 0)
 
-        self.run_command(self.today + timedelta(days=7))
+        self.run_at(self.today + timedelta(days=7), 9)
         self.assertEqual(head.occurrences.count(), 1)
 
     def test_one_off_tasks_are_never_cloned(self):
         head = Task.objects.create(
-            title="One time thing", employee=self.emp, due_date=self.today,
+            title="One time thing", employee=self.emp, due_date=self.yesterday,
         )
-        self.run_command(self.tomorrow)
+        self.run_at(self.today, 9)
         self.assertEqual(head.occurrences.count(), 0)
 
     def test_inactive_employees_are_skipped(self):
+        head = self.make_head(Task.Recurrence.DAILY)
         self.emp.is_active = False
         self.emp.save(update_fields=["is_active"])
-        head = Task.objects.create(
-            title="Open the clinic", employee=self.emp,
-            due_date=self.today, recurrence=Task.Recurrence.DAILY,
-        )
-        self.run_command(self.tomorrow)
+        self.run_at(self.today, 9)
         self.assertEqual(head.occurrences.count(), 0)
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+Add `time` to the `from datetime import ...` line at the top of the file if it is not already there.
 
-Run: `python manage.py test apps.tasks.tests.GenerateTasksCommandTests -v 2`
-Expected: FAIL — `CommandError: Unknown command: 'generate_tasks'`.
+- [ ] **Step 2: Write the failing overdue tests**
 
-- [ ] **Step 3: Write the command**
+Also append to `apps/tasks/tests.py`:
+
+```python
+class RunTasksPendingTests(TestCase):
+    def setUp(self):
+        self.emp = Employee.objects.create(
+            name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
+        )
+        self.today = timezone.localdate()
+
+    def run_at(self, day, hour, minute=0):
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        stamp = f"{day.isoformat()}T{hour:02d}:{minute:02d}"
+        with patch("apps.tasks.management.commands.run_tasks.notify_task_assigned") as assigned, \
+             patch("apps.tasks.management.commands.run_tasks.notify_task_pending") as pending, \
+             patch("apps.tasks.management.commands.run_tasks.send_task_admin_alert") as alert:
+            call_command("run_tasks", "--now", stamp)
+        return assigned, pending, alert
+
+    def test_task_past_its_due_time_is_chased_once_and_alerts_admins(self):
+        task = Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=self.today, due_time=time(12, 0),
+        )
+        _, pending, alert = self.run_at(self.today, 11)
+        self.assertEqual(pending.call_count, 0)
+
+        _, pending, alert = self.run_at(self.today, 13)
+        self.assertEqual(pending.call_count, 1)
+        alert.assert_called_once_with(task, "pending")
+
+        task.refresh_from_db()
+        self.assertIsNotNone(task.pending_notified_at)
+
+    def test_without_the_nag_flag_it_is_chased_only_once(self):
+        Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=self.today, due_time=time(12, 0),
+        )
+        self.run_at(self.today, 13)
+        _, pending, alert = self.run_at(self.today + timedelta(days=3), 13)
+
+        self.assertEqual(pending.call_count, 0)
+        self.assertEqual(alert.call_count, 0)
+
+    def test_nagging_task_re_notifies_after_24_hours_but_not_before(self):
+        Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=self.today, due_time=time(12, 0), nag_until_done=True,
+        )
+        self.run_at(self.today, 13)
+
+        _, pending, alert = self.run_at(self.today, 20)
+        self.assertEqual(pending.call_count, 0)
+
+        _, pending, alert = self.run_at(self.today + timedelta(days=1), 14)
+        self.assertEqual(pending.call_count, 1)
+        # the admin heard about it the first time; nags are the employee's problem
+        self.assertEqual(alert.call_count, 0)
+
+    def test_a_task_due_today_with_no_due_time_is_not_yet_late(self):
+        Task.objects.create(
+            title="Restock room 3", employee=self.emp, due_date=self.today,
+        )
+        _, pending, _ = self.run_at(self.today, 23)
+        self.assertEqual(pending.call_count, 0)
+
+    def test_finished_tasks_are_never_chased(self):
+        for status in (Task.Status.DONE, Task.Status.BLOCKED):
+            Task.objects.create(
+                title=f"Old {status}", employee=self.emp,
+                due_date=self.today - timedelta(days=2), status=status,
+            )
+        _, pending, _ = self.run_at(self.today, 9)
+        self.assertEqual(pending.call_count, 0)
+```
+
+- [ ] **Step 3: Run the tests to verify they fail**
+
+Run: `python manage.py test apps.tasks.tests.RunTasksRecurrenceTests apps.tasks.tests.RunTasksPendingTests -v 2`
+Expected: FAIL — `CommandError: Unknown command: 'run_tasks'`.
+
+- [ ] **Step 4: Write the command**
 
 Create `apps/tasks/management/__init__.py` and `apps/tasks/management/commands/__init__.py` as empty files.
 
-Create `apps/tasks/management/commands/generate_tasks.py`:
+Create `apps/tasks/management/commands/run_tasks.py`:
 
 ```python
-"""Create the next occurrence of every recurring task and text the assignee.
+"""Hourly task tick: create today's recurring occurrences and chase overdue work.
 
-Run nightly from cron or an ECS scheduled task:
-    python manage.py generate_tasks
+Run every hour from cron or an EventBridge-scheduled ECS task:
+    python manage.py run_tasks
 
-Safe to re-run: occurrences are unique per (series, due_date), so a second run
-for the same date creates nothing and texts nobody.
+Safe to re-run: occurrences are unique per (series, due_date), and overdue
+chasing is gated by pending_notified_at, so an extra run creates nothing and
+texts nobody.
 """
 import logging
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from apps.messaging.notifications import notify_task_assigned
+from apps.messaging.notifications import notify_task_assigned, notify_task_pending
+from apps.tasks.alerts import send_task_admin_alert
 from apps.tasks.models import Task
 
 logger = logging.getLogger(__name__)
 
+NAG_INTERVAL = timedelta(hours=24)
+
 
 class Command(BaseCommand):
-    help = "Create tomorrow's occurrences of recurring tasks and notify employees."
+    help = "Create due recurring tasks and re-notify anything past its deadline."
 
     def add_arguments(self, parser):
         parser.add_argument(
-            "--date",
-            dest="target",
-            help="Target date as YYYY-MM-DD. Defaults to tomorrow.",
+            "--now",
+            dest="now",
+            help="Pretend the local clock reads this ISO datetime. Testing only.",
         )
 
     def handle(self, *args, **options):
-        target = (
-            date.fromisoformat(options["target"])
-            if options.get("target")
-            else timezone.localdate() + timedelta(days=1)
-        )
+        now = timezone.now()
+        if options.get("now"):
+            now = timezone.make_aware(
+                datetime.fromisoformat(options["now"]), timezone.get_current_timezone()
+            )
+        local = timezone.localtime(now)
 
+        created = self.generate_occurrences(local.date(), local.time())
+        chased = self.chase_overdue(now)
+
+        logger.info("run_tasks: created=%d chased=%d at=%s", created, chased, local)
+        self.stdout.write(f"Created {created} task(s), chased {chased} overdue task(s).")
+
+    def generate_occurrences(self, today, time_of_day):
+        """Clone each recurring head into today's occurrence, once its notify
+        time has arrived, and text the assignee."""
         heads = (
             Task.objects.filter(series__isnull=True, employee__is_active=True)
             .exclude(recurrence=Task.Recurrence.ONCE)
@@ -1017,20 +1282,25 @@ class Command(BaseCommand):
 
         created = 0
         for head in heads:
-            if target <= head.due_date:
+            if today <= head.due_date:
                 continue
             if (head.recurrence == Task.Recurrence.WEEKLY
-                    and target.weekday() != head.due_date.weekday()):
+                    and today.weekday() != head.due_date.weekday()):
+                continue
+            if time_of_day < head.notify_time:
                 continue
 
             occurrence, was_created = Task.objects.get_or_create(
                 series=head,
-                due_date=target,
+                due_date=today,
                 defaults={
                     "title": head.title,
                     "description": head.description,
                     "employee": head.employee,
                     "location": head.location,
+                    "due_time": head.due_time,
+                    "notify_time": head.notify_time,
+                    "nag_until_done": head.nag_until_done,
                     "proof": head.proof,
                 },
             )
@@ -1038,44 +1308,78 @@ class Command(BaseCommand):
                 notify_task_assigned(occurrence)
                 created += 1
 
-        logger.info("generate_tasks: created=%d target=%s", created, target)
-        self.stdout.write(f"Created {created} task(s) for {target}.")
+        return created
+
+    def chase_overdue(self, now):
+        """Text whoever is sitting on a task past its deadline. The first chase
+        also alerts the admins; the 24-hour nags do not, or a stuck task would
+        mail the manager every day."""
+        # ponytail: filters by date in SQL and compares the exact deadline in
+        # Python, because due_time is nullable. Push it into the query if the
+        # open-task count ever gets large enough to matter.
+        candidates = Task.objects.filter(
+            status=Task.Status.OPEN, due_date__lte=timezone.localtime(now).date(),
+        ).select_related("employee", "location")
+
+        chased = 0
+        for task in candidates:
+            if now <= task.deadline:
+                continue
+
+            first_time = task.pending_notified_at is None
+            if not first_time:
+                if not task.nag_until_done:
+                    continue
+                if now - task.pending_notified_at < NAG_INTERVAL:
+                    continue
+
+            notify_task_pending(task)
+            task.pending_notified_at = now
+            task.save(update_fields=["pending_notified_at"])
+            if first_time:
+                send_task_admin_alert(task, "pending")
+            chased += 1
+
+        return chased
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `python manage.py test apps.tasks -v 2`
-Expected: PASS, 23 tests.
+Expected: PASS, 34 tests.
 
-- [ ] **Step 5: Document the deploy hook**
+- [ ] **Step 6: Document the deploy hook**
 
 Add to `docs/DEPLOY_RUNBOOK.md`, at the end of the file:
 
 ```markdown
-## Recurring tasks
+## Employee tasks
 
-`generate_tasks` must run once a night or recurring tasks silently stop after
-their first occurrence. Nothing in the app schedules it.
+`run_tasks` must run every hour. Nothing in the app schedules it, and without it
+recurring tasks are never created and overdue tasks are never chased.
 
-    python manage.py generate_tasks
+    python manage.py run_tasks
 
 Wire it to cron on singlebox, or an EventBridge-scheduled ECS task in
-production. It is idempotent — a re-run for the same date is a no-op.
+production. It is idempotent — an extra run in the same hour is a no-op.
+
+`SITE_BASE_URL` must also be set to the real public origin, or every link texted
+to an employee will point at `localhost:8000`.
 ```
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 git add apps/tasks/management apps/tasks/tests.py docs/DEPLOY_RUNBOOK.md
-git commit -m "feat: generate_tasks command for recurring task occurrences"
+git commit -m "feat: hourly run_tasks command for recurrence and overdue chasing"
 ```
 
 ---
 
-### Task 6: Manager dashboard — task list, form, and employee detail section
+### Task 6: Manager dashboard — list, bulk assign, and employee detail section
 
 **Files:**
-- Modify: `apps/dashboard/forms.py` (append `TaskForm`)
+- Modify: `apps/dashboard/forms.py` (append `TaskForm` and `TaskCreateForm`)
 - Modify: `apps/dashboard/views.py` (append the four task views at the end)
 - Modify: `apps/dashboard/urls.py`
 - Create: `templates/dashboard/tasks.html`
@@ -1086,14 +1390,14 @@ git commit -m "feat: generate_tasks command for recurring task occurrences"
 
 **Interfaces:**
 - Consumes: `Task` and its choice classes from Task 1; `notify_task_assigned` from Task 2.
-- Produces: URL names `dashboard:tasks`, `dashboard:task_create`, `dashboard:task_edit`, `dashboard:task_delete`; `apps.dashboard.forms.TaskForm`.
+- Produces: URL names `dashboard:tasks`, `dashboard:task_create`, `dashboard:task_edit`, `dashboard:task_delete`; `apps.dashboard.forms.TaskForm` (single employee, for edit) and `apps.dashboard.forms.TaskCreateForm` (multi-employee, for create).
 
 - [ ] **Step 1: Write the failing tests**
 
 Create `apps/dashboard/test_tasks_dashboard.py`:
 
 ```python
-from datetime import timedelta
+from datetime import time, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -1112,6 +1416,22 @@ class TaskDashboardTests(TestCase):
             name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
         )
 
+    def form_data(self, **overrides):
+        data = {
+            "title": "Restock room 3",
+            "description": "",
+            "employees": [self.emp.id],
+            "location": "",
+            "due_date": (timezone.localdate() + timedelta(days=1)).isoformat(),
+            "due_time": "",
+            "notify_time": "08:00",
+            "nag_until_done": "",
+            "proof": Task.Proof.NONE,
+            "recurrence": "",
+        }
+        data.update(overrides)
+        return data
+
     def test_list_requires_login(self):
         self.client.logout()
         r = self.client.get("/dashboard/tasks/")
@@ -1125,29 +1445,50 @@ class TaskDashboardTests(TestCase):
         self.assertContains(r, "Restock room 3")
 
     def test_list_filters_by_status(self):
-        Task.objects.create(title="Open one", employee=self.emp,
+        Task.objects.create(title="Alpha task", employee=self.emp,
                             due_date=timezone.localdate())
-        Task.objects.create(title="Finished one", employee=self.emp,
+        Task.objects.create(title="Beta task", employee=self.emp,
                             due_date=timezone.localdate(), status=Task.Status.DONE)
         r = self.client.get("/dashboard/tasks/", {"status": "DONE"})
-        self.assertContains(r, "Finished one")
-        self.assertNotContains(r, "Open one")
+        self.assertContains(r, "Beta task")
+        self.assertNotContains(r, "Alpha task")
 
     def test_create_saves_the_task_and_texts_the_employee(self):
         with patch("apps.dashboard.views.notify_task_assigned") as notify:
-            r = self.client.post("/dashboard/tasks/new/", {
-                "title": "Restock room 3",
-                "description": "",
-                "employee": self.emp.id,
-                "location": "",
-                "due_date": (timezone.localdate() + timedelta(days=1)).isoformat(),
-                "proof": Task.Proof.NOTE,
-                "recurrence": "",
-            })
+            r = self.client.post("/dashboard/tasks/new/",
+                                 self.form_data(proof=Task.Proof.NOTE))
         self.assertEqual(r.status_code, 302)
         task = Task.objects.get(title="Restock room 3")
         self.assertEqual(task.proof, Task.Proof.NOTE)
+        self.assertEqual(task.employee, self.emp)
         notify.assert_called_once_with(task)
+
+    def test_create_stores_due_time_and_nag_flag(self):
+        with patch("apps.dashboard.views.notify_task_assigned"):
+            self.client.post("/dashboard/tasks/new/",
+                             self.form_data(due_time="14:30", nag_until_done="on"))
+        task = Task.objects.get(title="Restock room 3")
+        self.assertEqual(task.due_time, time(14, 30))
+        self.assertTrue(task.nag_until_done)
+
+    def test_bulk_assign_creates_one_task_per_employee(self):
+        second = Employee.objects.create(
+            name="Grace", phone="+15550002222", employee_type=Employee.Type.PROVIDER,
+        )
+        third = Employee.objects.create(
+            name="Linus", phone="+15550003333", employee_type=Employee.Type.PROVIDER,
+        )
+        with patch("apps.dashboard.views.notify_task_assigned") as notify:
+            self.client.post(
+                "/dashboard/tasks/new/",
+                self.form_data(employees=[self.emp.id, second.id, third.id]),
+            )
+        tasks = Task.objects.filter(title="Restock room 3")
+        self.assertEqual(tasks.count(), 3)
+        self.assertEqual(
+            sorted(t.employee.name for t in tasks), ["Ada", "Grace", "Linus"],
+        )
+        self.assertEqual(notify.call_count, 3)
 
     def test_edit_updates_without_texting(self):
         task = Task.objects.create(title="Old title", employee=self.emp,
@@ -1159,6 +1500,9 @@ class TaskDashboardTests(TestCase):
                 "employee": self.emp.id,
                 "location": "",
                 "due_date": task.due_date.isoformat(),
+                "due_time": "",
+                "notify_time": "08:00",
+                "nag_until_done": "",
                 "proof": Task.Proof.NONE,
                 "recurrence": "",
             })
@@ -1190,39 +1534,67 @@ class TaskDashboardTests(TestCase):
 Run: `python manage.py test apps.dashboard.test_tasks_dashboard -v 2`
 Expected: FAIL — 404s, because `/dashboard/tasks/` is not routed.
 
-- [ ] **Step 3: Add the form**
+- [ ] **Step 3: Add the forms**
 
 Append to `apps/dashboard/forms.py`:
 
 ```python
 class TaskForm(forms.ModelForm):
-    """Create/edit an assigned task. Proof and recurrence are the manager's call."""
+    """Edit a single assigned task. Proof, deadline and recurrence are the
+    manager's call."""
 
     class Meta:
         model = Task
         fields = ("title", "description", "employee", "location", "due_date",
-                  "proof", "recurrence")
+                  "due_time", "notify_time", "nag_until_done", "proof", "recurrence")
         widgets = {
             "title": forms.TextInput(attrs={"class": "form-control"}),
             "description": forms.Textarea(attrs={"class": "form-control", "rows": 3}),
             "employee": forms.Select(attrs={"class": "form-control"}),
             "location": forms.Select(attrs={"class": "form-control"}),
             "due_date": forms.DateInput(attrs={"type": "date", "class": "form-control"}),
+            "due_time": forms.TimeInput(attrs={"type": "time", "class": "form-control"}),
+            "notify_time": forms.TimeInput(attrs={"type": "time", "class": "form-control"}),
             "proof": forms.Select(attrs={"class": "form-control"}),
             "recurrence": forms.Select(attrs={"class": "form-control"}),
         }
         help_texts = {
+            "due_time": "Deadline time of day. Leave blank for end of day.",
+            "notify_time": "Recurring tasks are created and texted at this time.",
+            "nag_until_done": "Text every 24 hours after the deadline until it's done.",
             "proof": "What the employee must submit when marking this done.",
-            "recurrence": "Repeats are generated nightly by the generate_tasks command.",
+            "recurrence": "Repeats are generated hourly by the run_tasks command.",
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["employee"].queryset = Employee.objects.filter(
-            is_active=True
-        ).order_by("name")
+        if "employee" in self.fields:
+            self.fields["employee"].queryset = Employee.objects.filter(
+                is_active=True
+            ).order_by("name")
         self.fields["location"].required = False
         self.fields["description"].required = False
+        self.fields["due_time"].required = False
+
+
+class TaskCreateForm(TaskForm):
+    """Assignment form: the same task can be handed to several people at once,
+    producing one independent task each."""
+
+    employees = forms.ModelMultipleChoiceField(
+        queryset=Employee.objects.none(),
+        widget=forms.SelectMultiple(attrs={"class": "form-control", "size": 8}),
+        help_text="Pick one or more. Each person gets their own copy of this task.",
+    )
+
+    class Meta(TaskForm.Meta):
+        fields = tuple(f for f in TaskForm.Meta.fields if f != "employee")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["employees"].queryset = Employee.objects.filter(
+            is_active=True
+        ).order_by("name")
 ```
 
 Add `from apps.tasks.models import Task` to the imports at the top of that file.
@@ -1263,14 +1635,19 @@ def task_list(request):
 
 @login_required
 def task_create(request):
-    form = TaskForm(request.POST or None)
+    """Assign a task to one or more employees. Each gets an independent copy."""
+    form = TaskCreateForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        task = form.save()
-        logger.info("Task created: id=%s employee=%s", task.pk, task.employee.name)
-        notify_task_assigned(task)
-        messages.success(request, f"Task assigned to {task.employee.name}. SMS queued.")
+        fields = dict(form.cleaned_data)
+        employees = fields.pop("employees")
+        for employee in employees:
+            task = Task.objects.create(employee=employee, **fields)
+            logger.info("Task created: id=%s employee=%s", task.pk, employee.name)
+            notify_task_assigned(task)
+        names = ", ".join(e.name for e in employees)
+        messages.success(request, f"Task assigned to {names}. SMS queued.")
         return redirect("dashboard:tasks")
-    return render(request, "dashboard/task_form.html", {"form": form, "action": "Add"})
+    return render(request, "dashboard/task_form.html", {"form": form, "action": "Assign"})
 
 
 @login_required
@@ -1280,7 +1657,7 @@ def task_edit(request, pk):
     if request.method == "POST" and form.is_valid():
         form.save()
         logger.info("Task updated: id=%s", task.pk)
-        messages.success(request, "Task updated. No SMS sent — use Add to notify.")
+        messages.success(request, "Task updated. No SMS sent — assigning is what notifies.")
         return redirect("dashboard:tasks")
     return render(request, "dashboard/task_form.html",
                   {"form": form, "task": task, "action": "Edit"})
@@ -1299,6 +1676,8 @@ def task_delete(request, pk):
     return redirect("dashboard:tasks")
 ```
 
+`fields.pop("employees")` works because every remaining key in `cleaned_data` is a `Task` model field — the form declares no other extra fields.
+
 Add these to the imports at the top of `apps/dashboard/views.py`:
 
 ```python
@@ -1306,7 +1685,7 @@ from apps.tasks.models import Task
 from apps.messaging.notifications import notify_task_assigned
 ```
 
-and add `TaskForm` to the existing `from .forms import ...` line.
+and add `TaskForm, TaskCreateForm` to the existing `from .forms import ...` line.
 
 - [ ] **Step 5: Show tasks on the employee detail page**
 
@@ -1387,9 +1766,13 @@ Create `templates/dashboard/tasks.html`:
         <td>
           {{ task.title }}
           {% if task.recurrence %}<span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#9A8D7E;"> · {{ task.get_recurrence_display|lower }}</span>{% endif %}
+          {% if task.nag_until_done %}<span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#8A3A2E;"> · nags</span>{% endif %}
         </td>
         <td>{{ task.employee.name }}</td>
-        <td>{{ task.due_date|date:"M j" }}</td>
+        <td>
+          {{ task.due_date|date:"M j" }}{% if task.due_time %} {{ task.due_time|time:"g:i A" }}{% endif %}
+          {% if task.is_overdue %}<span style="color:#C1440E;"> · overdue</span>{% endif %}
+        </td>
         <td>
           {% if task.status == "DONE" %}<span style="color:#5F7A52;">Done</span>
           {% elif task.status == "BLOCKED" %}<span style="color:#C1440E;" title="{{ task.blocked_reason }}">Can't do</span>
@@ -1423,7 +1806,7 @@ Create `templates/dashboard/task_form.html`:
 {% block content %}
 <div class="mb-4">
   <h2 class="page-title">{{ action }} task</h2>
-  <div class="section-label" style="margin-top:4px">the employee gets a text with a link to mark it done</div>
+  <div class="section-label" style="margin-top:4px">each person gets a text with a link to mark it done</div>
 </div>
 
 <div style="background:#F1EADD;border:1px solid #E4DACB;padding:24px;max-width:640px;">
@@ -1452,10 +1835,11 @@ In `templates/dashboard/employee_detail.html`, insert this immediately before th
       {% for task in tasks %}
         <tr>
           <td>{{ task.title }}</td>
-          <td style="color:#9A8D7E;">{{ task.due_date|date:"M j" }}</td>
+          <td style="color:#9A8D7E;">{{ task.due_date|date:"M j" }}{% if task.due_time %} {{ task.due_time|time:"g:i A" }}{% endif %}</td>
           <td style="text-align:right;">
             {% if task.status == "DONE" %}<span style="color:#5F7A52;">Done</span>
             {% elif task.status == "BLOCKED" %}<span style="color:#C1440E;">Can't do</span>
+            {% elif task.is_overdue %}<span style="color:#C1440E;">Overdue</span>
             {% else %}<span style="color:#9A8D7E;">Open</span>{% endif %}
           </td>
         </tr>
@@ -1480,7 +1864,7 @@ In `templates/base.html`, insert after the Shifts nav link (the block ending `</
 - [ ] **Step 11: Run the tests to verify they pass**
 
 Run: `python manage.py test apps.dashboard.test_tasks_dashboard -v 2`
-Expected: PASS, 7 tests.
+Expected: PASS, 9 tests.
 
 - [ ] **Step 12: Run the whole suite**
 
@@ -1489,13 +1873,13 @@ Expected: PASS, no regressions in the existing tests.
 
 - [ ] **Step 13: Check the dashboard by hand**
 
-Start `python manage.py runserver`, log in, and confirm: the Tasks nav link works, a task can be created, the filters work, the employee detail page shows the Tasks section, and delete asks for confirmation.
+Start `python manage.py runserver`, log in, and confirm: the Tasks nav link works, assigning to three people at once creates three rows, the filters work, an overdue task shows the red marker, the employee detail page shows the Tasks section, and delete asks for confirmation.
 
 - [ ] **Step 14: Commit**
 
 ```bash
 git add apps/dashboard templates/dashboard/tasks.html templates/dashboard/task_form.html templates/dashboard/employee_detail.html templates/base.html
-git commit -m "feat: task management dashboard and per-employee task list"
+git commit -m "feat: task management dashboard with bulk assignment"
 ```
 
 ---
@@ -1510,13 +1894,15 @@ git commit -m "feat: task management dashboard and per-employee task list"
 In `TASKS.md`, add to the `## Completed` list:
 
 ```markdown
-- [x] **Employee tasks:** assign one-off and recurring tasks, SMS with a signed completion link, Done (with note/photo proof) or Can't-do (with reason), per-employee task list on the employee page
+- [x] **Employee tasks:** assign one-off and recurring tasks to one or many employees, SMS with a signed completion link, deadline chasing with optional 24-hour nagging, admin alerts on blocked and overdue, Done (with note/photo proof) or Can't-do (with reason), per-employee task list on the employee page
 ```
 
 Add to the `## Backlog` list:
 
 ```markdown
+- [ ] **Teams / email task notifications:** second and third channels inside `notify_task_assigned` and `notify_task_pending`
 - [ ] **Task completion over SMS:** let employees reply `DONE <code>` instead of opening the link
+- [ ] **Recurring look-ahead:** show upcoming generated occurrences on the dashboard before their notify time
 - [ ] **Revocable task links:** per-task stored token so a link can be killed before its 30-day expiry
 ```
 
@@ -1534,5 +1920,6 @@ git commit -m "docs: record employee tasks feature in the tracker"
 ## Deploy checklist (not code — do this after merging)
 
 - Set `SITE_BASE_URL` in the production environment to the real public origin, e.g. `https://relay.example.com`. If it stays at the default, every texted link points at `localhost:8000`.
-- Schedule `python manage.py generate_tasks` nightly (cron on singlebox, EventBridge → ECS task in production). Without it, recurring tasks stop after their first occurrence.
+- Schedule `python manage.py run_tasks` **hourly** (cron on singlebox, EventBridge → ECS task in production). Without it, recurring tasks are never created and nothing overdue is ever chased.
 - Confirm the S3 bucket policy allows `media/` uploads from the ECS task role if photo proof is used.
+- `nag_until_done` tasks text daily with no cap until someone acts. Watch the Telnyx spend after the first week.
