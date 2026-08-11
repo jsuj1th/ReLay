@@ -82,6 +82,22 @@ def queue_notification(
     return notification
 
 
+# Heading — and how many to list before "... and N more" — per notification
+# type in the batched SMS. Shift batches are capped because a busy week can
+# queue a dozen; tasks and leaves are not, because each line carries a link or
+# a decision the employee needs and truncating one loses it silently.
+BATCH_SECTIONS = {
+    NotificationQueue.NotificationType.SHIFT_ASSIGNED: ("🕐 SHIFTS ASSIGNED", 3),
+    NotificationQueue.NotificationType.SHIFT_CANCELLED: ("🚫 SHIFTS REMOVED", 3),
+    NotificationQueue.NotificationType.SHIFT_UPDATED: ("🔄 SHIFTS UPDATED", 3),
+    NotificationQueue.NotificationType.LEAVE_APPROVED: ("✅ LEAVE APPROVED", None),
+    NotificationQueue.NotificationType.LEAVE_REJECTED: ("❌ LEAVE REJECTED", None),
+    NotificationQueue.NotificationType.LEAVE_CANCELLED: ("❌ LEAVE CANCELLED", None),
+    NotificationQueue.NotificationType.TASK_ASSIGNED: ("📌 TASKS ASSIGNED", None),
+    NotificationQueue.NotificationType.TASK_PENDING: ("⏰ TASKS OVERDUE", None),
+}
+
+
 def send_notification_batch(employee):
     """
     Send all pending notifications for an employee as a single batched SMS.
@@ -98,62 +114,28 @@ def send_notification_batch(employee):
         logger.debug("No pending notifications for %s", employee.name)
         return
 
-    # Group by type for better formatting
+    # Group by type, preserving the order the notifications arrived in
     by_type = {}
     for notif in pending:
-        if notif.notification_type not in by_type:
-            by_type[notif.notification_type] = []
-        by_type[notif.notification_type].append(notif)
+        by_type.setdefault(notif.notification_type, []).append(notif)
 
     # Build combined message
     lines = ["📋 RELAY UPDATES:\n"]
 
-    if NotificationQueue.NotificationType.SHIFT_ASSIGNED in by_type:
-        shifts = by_type[NotificationQueue.NotificationType.SHIFT_ASSIGNED]
-        lines.append(f"🕐 SHIFTS ASSIGNED ({len(shifts)}):")
-        for shift_notif in shifts[:3]:  # Limit to 3 in SMS
-            lines.append(f"  • {shift_notif.message_body}")
-        if len(shifts) > 3:
-            lines.append(f"  ... and {len(shifts) - 3} more")
-        lines.append("")
-
-    if NotificationQueue.NotificationType.SHIFT_CANCELLED in by_type:
-        shifts = by_type[NotificationQueue.NotificationType.SHIFT_CANCELLED]
-        lines.append(f"🚫 SHIFTS REMOVED ({len(shifts)}):")
-        for shift_notif in shifts[:3]:
-            lines.append(f"  • {shift_notif.message_body}")
-        if len(shifts) > 3:
-            lines.append(f"  ... and {len(shifts) - 3} more")
-        lines.append("")
-
-    if NotificationQueue.NotificationType.SHIFT_UPDATED in by_type:
-        shifts = by_type[NotificationQueue.NotificationType.SHIFT_UPDATED]
-        lines.append(f"🔄 SHIFTS UPDATED ({len(shifts)}):")
-        for shift_notif in shifts[:3]:
-            lines.append(f"  • {shift_notif.message_body}")
-        if len(shifts) > 3:
-            lines.append(f"  ... and {len(shifts) - 3} more")
-        lines.append("")
-
-    if NotificationQueue.NotificationType.LEAVE_APPROVED in by_type:
-        leaves = by_type[NotificationQueue.NotificationType.LEAVE_APPROVED]
-        lines.append(f"✅ LEAVE APPROVED ({len(leaves)}):")
-        for leave_notif in leaves:
-            lines.append(f"  {leave_notif.message_body}")
-        lines.append("")
-
-    if NotificationQueue.NotificationType.LEAVE_REJECTED in by_type:
-        leaves = by_type[NotificationQueue.NotificationType.LEAVE_REJECTED]
-        lines.append(f"❌ LEAVE REJECTED ({len(leaves)}):")
-        for leave_notif in leaves:
-            lines.append(f"  {leave_notif.message_body}")
-        lines.append("")
-
-    if NotificationQueue.NotificationType.LEAVE_CANCELLED in by_type:
-        leaves = by_type[NotificationQueue.NotificationType.LEAVE_CANCELLED]
-        lines.append(f"❌ LEAVE CANCELLED ({len(leaves)}):")
-        for leave_notif in leaves:
-            lines.append(f"  {leave_notif.message_body}")
+    for notif_type, notifs in by_type.items():
+        heading, cap = BATCH_SECTIONS.get(notif_type, (None, None))
+        if heading is None:
+            # A type with no section here used to vanish from the SMS entirely,
+            # leaving the employee a bare "RELAY UPDATES" header. Fall back to
+            # the type's own label rather than dropping the message.
+            heading = notif_type.replace("_", " ")
+            logger.warning("No batch section for notification type %s", notif_type)
+        lines.append(f"{heading} ({len(notifs)}):")
+        shown = notifs[:cap] if cap else notifs
+        for notif in shown:
+            lines.append(f"  • {notif.message_body}")
+        if len(notifs) > len(shown):
+            lines.append(f"  ... and {len(notifs) - len(shown)} more")
         lines.append("")
 
     combined_message = "\n".join(lines).strip()

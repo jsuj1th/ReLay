@@ -115,6 +115,39 @@ class TaskNotificationTests(TestCase):
             notification = notify_task_assigned(task)
         self.assertLessEqual(notification.scheduled_send_at, timezone.now())
 
+    def test_the_sms_actually_delivered_carries_the_task_and_its_link(self):
+        """The batch renderer must know about task types. When it does not, the
+        employee gets a bare 'RELAY UPDATES' header with the task stripped out."""
+        from unittest.mock import patch
+
+        from apps.messaging.notifications import notify_task_assigned
+
+        task = Task.objects.create(
+            title="Urgent restock", employee=self.emp, due_date=timezone.localdate(),
+        )
+        with patch("apps.messaging.notifications.send_sms", return_value=True) as sms:
+            notify_task_assigned(task)
+
+        sent_text = sms.call_args[0][1]
+        self.assertIn("Urgent restock", sent_text)
+        self.assertIn(task.token, sent_text)
+
+    def test_a_pending_chase_sms_carries_the_task_and_its_link(self):
+        from unittest.mock import patch
+
+        from apps.messaging.notifications import notify_task_pending
+
+        task = Task.objects.create(
+            title="Late restock", employee=self.emp,
+            due_date=timezone.localdate() - timedelta(days=1),
+        )
+        with patch("apps.messaging.notifications.send_sms", return_value=True) as sms:
+            notify_task_pending(task)
+
+        sent_text = sms.call_args[0][1]
+        self.assertIn("Late restock", sent_text)
+        self.assertIn(task.token, sent_text)
+
     def test_pending_sends_immediately_and_says_it_is_overdue(self):
         from unittest.mock import patch
 
