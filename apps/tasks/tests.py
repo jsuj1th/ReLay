@@ -202,3 +202,82 @@ class TaskAdminAlertTests(TestCase):
         )
 
         self.assertEqual(send_task_admin_alert(self.task, "blocked"), (0, 0))
+
+
+class TaskPageTests(TestCase):
+    def setUp(self):
+        self.emp = Employee.objects.create(
+            name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
+        )
+
+    def make(self, **kwargs):
+        defaults = dict(
+            title="Restock room 3", employee=self.emp, due_date=timezone.localdate(),
+        )
+        return Task.objects.create(**{**defaults, **kwargs})
+
+    def test_valid_link_shows_the_task(self):
+        task = self.make()
+        r = self.client.get(task.link_path)
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Restock room 3")
+
+    def test_tampered_token_404s(self):
+        self.assertEqual(self.client.get("/task/bogus-token/").status_code, 404)
+
+    def test_done_marks_the_task_complete(self):
+        task = self.make()
+        r = self.client.post(task.link_path, {"action": "done"})
+        self.assertEqual(r.status_code, 200)
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.DONE)
+        self.assertIsNotNone(task.completed_at)
+
+    def test_note_proof_rejects_an_empty_note(self):
+        task = self.make(proof=Task.Proof.NOTE)
+        r = self.client.post(task.link_path, {"action": "done", "proof_note": "   "})
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.OPEN)
+        self.assertContains(r, "describe what you did")
+
+    def test_note_proof_accepts_a_filled_note(self):
+        task = self.make(proof=Task.Proof.NOTE)
+        self.client.post(task.link_path, {"action": "done", "proof_note": "All stocked"})
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.DONE)
+        self.assertEqual(task.proof_note, "All stocked")
+
+    def test_photo_proof_rejects_a_missing_photo(self):
+        task = self.make(proof=Task.Proof.PHOTO)
+        self.client.post(task.link_path, {"action": "done"})
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.OPEN)
+
+    def test_blocked_records_the_reason_and_alerts_admins(self):
+        from unittest.mock import patch
+
+        task = self.make()
+        with patch("apps.tasks.views.send_task_admin_alert") as alert:
+            self.client.post(task.link_path, {"action": "blocked", "blocked_reason": "Closet locked"})
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.BLOCKED)
+        self.assertEqual(task.blocked_reason, "Closet locked")
+        alert.assert_called_once_with(task, "blocked")
+
+    def test_blocked_requires_a_reason(self):
+        task = self.make()
+        r = self.client.post(task.link_path, {"action": "blocked", "blocked_reason": ""})
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.OPEN)
+        self.assertContains(r, "tell us why")
+
+    def test_reposting_a_done_task_does_not_change_it(self):
+        task = self.make()
+        self.client.post(task.link_path, {"action": "done"})
+        task.refresh_from_db()
+        first_completed_at = task.completed_at
+
+        self.client.post(task.link_path, {"action": "blocked", "blocked_reason": "changed my mind"})
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.DONE)
+        self.assertEqual(task.completed_at, first_completed_at)

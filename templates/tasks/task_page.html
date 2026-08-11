@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ task.title }} — Relay</title>
+  <link href="https://fonts.googleapis.com/css2?family=Spectral:wght@600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+  <style>
+    body { background:#EAE3D7; color:#2B2521; font-family:'IBM Plex Sans',sans-serif;
+           margin:0; padding:24px 16px; }
+    .card { max-width:480px; margin:0 auto; background:#F1EADD; border:1px solid #E4DACB;
+            padding:24px; }
+    h1 { font-family:'Spectral',serif; font-size:24px; margin:0 0 4px; }
+    .label { font-family:'IBM Plex Mono',monospace; font-size:11px; text-transform:uppercase;
+             letter-spacing:0.08em; color:#9A8D7E; display:block; margin:16px 0 6px; }
+    .desc { white-space:pre-wrap; margin:12px 0 0; }
+    textarea, input[type=file] { width:100%; box-sizing:border-box; background:#FBF9F4;
+             border:1px solid #D6CBBA; padding:8px 10px; font-family:inherit; font-size:15px; }
+    button { font-family:'IBM Plex Sans',sans-serif; font-size:15px; font-weight:600;
+             padding:12px 20px; border:1px solid #2B2521; cursor:pointer; width:100%;
+             margin-top:12px; }
+    .primary { background:#5F7A52; color:#FBF9F4; border-color:#5F7A52; }
+    .secondary { background:transparent; color:#8A3A2E; border-color:#D6CBBA; }
+    .error { background:#C1440E; color:#FBF9F4; padding:10px 12px; margin-bottom:16px; }
+    .late { color:#C1440E; font-weight:600; }
+    .outcome { border-top:1px solid #E4DACB; margin-top:20px; padding-top:16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="label">Task for {{ task.employee.name }}</span>
+    <h1>{{ task.title }}</h1>
+    <div style="color:#9A8D7E;">
+      Due {{ task.due_date|date:"D, M j" }}{% if task.due_time %} at {{ task.due_time|time:"g:i A" }}{% endif %}
+      {% if task.location %} · {{ task.location.name }}{% endif %}
+      {% if task.is_overdue %}<span class="late"> · overdue</span>{% endif %}
+    </div>
+    {% if task.description %}<p class="desc">{{ task.description }}</p>{% endif %}
+
+    {% if task.status == "OPEN" %}
+      {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+      <form method="post" enctype="multipart/form-data">
+        {% csrf_token %}
+        {% if task.proof == "NOTE" %}
+          <span class="label">What did you do?</span>
+          <textarea name="proof_note" rows="3"></textarea>
+        {% elif task.proof == "PHOTO" %}
+          <span class="label">Attach a photo</span>
+          <input type="file" name="proof_photo" accept="image/*">
+        {% endif %}
+        <button class="primary" type="submit" name="action" value="done">Mark done</button>
+      </form>
+
+      <form method="post">
+        {% csrf_token %}
+        <span class="label">Can't do it?</span>
+        <textarea name="blocked_reason" rows="2" placeholder="Tell your manager why"></textarea>
+        <button class="secondary" type="submit" name="action" value="blocked">Can't do this</button>
+      </form>
+    {% else %}
+      <div class="outcome">
+        {% if task.status == "DONE" %}
+          <strong style="color:#5F7A52;">Done{% if task.completed_at %} · {{ task.completed_at|date:"M j, g:i a" }}{% endif %}</strong>
+          {% if task.proof_note %}<p class="desc">{{ task.proof_note }}</p>{% endif %}
+          {% if task.proof_photo %}<img src="{{ task.proof_photo.url }}" alt="" style="max-width:100%;margin-top:12px;">{% endif %}
+        {% else %}
+          <strong style="color:#C1440E;">Reported as can't do</strong>
+          <p class="desc">{{ task.blocked_reason }}</p>
+        {% endif %}
+        <p style="color:#9A8D7E;font-size:14px;">Nothing else to do here — your manager can see this, and you won't be texted about it again.</p>
+      </div>
+    {% endif %}
+  </div>
+</body>
+</html>
