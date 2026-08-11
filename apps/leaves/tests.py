@@ -234,3 +234,51 @@ class RatioEngineTests(TestCase):
         # Now 3P:1MA. Last MA requests leave → 3P:0MA
         status, _, _, _ = evaluate_leave(self.mas[0], self.today, self.today)
         self.assertEqual(status, Leave.Status.REJECTED)
+
+
+class LeaveClearsShiftsTests(TestCase):
+    """Approving leave must clear the employee off the schedule for those days."""
+
+    def setUp(self):
+        self.location = Location.objects.create(name="Clinic", address="1 A St", city="Testville", state="TX")
+        self.emp = Employee.objects.create(
+            name="Scheduled Sam", phone="+15550009999",
+            employee_type=Employee.Type.MEDICAL_ASSISTANT, location=self.location,
+        )
+        self.today = date.today()
+        self.shift = Shift.objects.create(
+            employee=self.emp, date=self.today, start_time="09:00", end_time="17:00",
+        )
+        self.outside = Shift.objects.create(
+            employee=self.emp, date=self.today + timedelta(days=5),
+            start_time="09:00", end_time="17:00",
+        )
+
+    def test_pending_leave_keeps_shifts(self):
+        Leave.objects.create(employee=self.emp, start_date=self.today, end_date=self.today)
+        self.assertEqual(Shift.objects.filter(employee=self.emp).count(), 2)
+
+    def test_approval_removes_only_overlapping_shifts(self):
+        leave = Leave.objects.create(employee=self.emp, start_date=self.today, end_date=self.today)
+        leave.status = Leave.Status.APPROVED
+        leave.save()
+        self.assertFalse(Shift.objects.filter(pk=self.shift.pk).exists())
+        self.assertTrue(Shift.objects.filter(pk=self.outside.pk).exists())
+
+    def test_unscheduled_day_leave_is_marked_and_shows_no_schedule(self):
+        far = self.today + timedelta(days=200)  # nobody scheduled then
+        leave = Leave.objects.create(
+            employee=self.emp, start_date=far, end_date=far,
+            status=Leave.Status.APPROVED,
+        )
+        self.assertTrue(leave.unscheduled_day)
+        self.assertEqual(leave.ratio_display, "No schedule")
+
+    def test_scheduled_day_leave_shows_ratio(self):
+        leave = Leave.objects.create(
+            employee=self.emp, start_date=self.today, end_date=self.today,
+            status=Leave.Status.APPROVED,
+            ratio_before={"providers": 1, "mas": 2}, ratio_after={"providers": 1, "mas": 1},
+        )
+        self.assertFalse(leave.unscheduled_day)
+        self.assertEqual(leave.ratio_display, "1P:2MA → 1P:1MA")

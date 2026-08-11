@@ -266,6 +266,12 @@ class EmployeeDetailTests(TestCase):
 
         self.today = timezone.localdate()
         self.week_ago = self.today - timedelta(days=7)
+        # Leave stats only count days the employee was actually scheduled.
+        for offset in range(-8, 2):
+            Shift.objects.create(
+                employee=self.employee, date=self.today + timedelta(days=offset),
+                start_time=time(9, 0), end_time=time(17, 0),
+            )
 
     def test_employee_detail_page_loads(self):
         """Employee detail page loads successfully."""

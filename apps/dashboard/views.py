@@ -319,6 +319,12 @@ def leave_decision(request, pk):
     old_status = leave.status
     if action == "approve":
         leave.status = Leave.Status.APPROVED
+        # Count before saving — Leave.save() deletes these shifts.
+        clashing = Shift.objects.filter(
+            employee_id=leave.employee_id,
+            date__gte=leave.start_date,
+            date__lte=leave.end_date,
+        ).count()
     else:
         leave.status = Leave.Status.REJECTED
 
@@ -336,7 +342,11 @@ def leave_decision(request, pk):
     else:
         notify_leave_rejected(leave, send_immediately=True)
 
-    messages.success(request, f"Leave {leave.status.lower()} and employee notified via SMS.")
+    note_msg = ""
+    if action == "approve" and clashing:
+        note_msg = f" {clashing} scheduled shift(s) removed from the schedule."
+
+    messages.success(request, f"Leave {leave.status.lower()} and employee notified via SMS.{note_msg}")
     return redirect("dashboard:leaves")
 
 
@@ -1001,9 +1011,10 @@ def employee_detail(request, pk):
     week_ago = today - timedelta(days=7)
     month_ago = today - timedelta(days=30)
 
-    # Leave statistics
-    leaves_approved = Leave.objects.filter(
-        employee=employee,
+    # Leave statistics. Leaves taken on days the employee wasn't scheduled don't
+    # count against them — they gave up no shift.
+    counted = Leave.objects.filter(employee=employee, unscheduled_day=False)
+    leaves_approved = counted.filter(
         status__in=[Leave.Status.APPROVED, Leave.Status.EXTREME],
     )
 
@@ -1024,11 +1035,11 @@ def employee_detail(request, pk):
 
     # Leave breakdown by status
     leave_stats = {
-        "approved": Leave.objects.filter(employee=employee, status=Leave.Status.APPROVED).count(),
-        "extreme": Leave.objects.filter(employee=employee, status=Leave.Status.EXTREME).count(),
-        "rejected": Leave.objects.filter(employee=employee, status=Leave.Status.REJECTED).count(),
-        "pending": Leave.objects.filter(employee=employee, status=Leave.Status.PENDING).count(),
-        "cancelled": Leave.objects.filter(employee=employee, status=Leave.Status.CANCELLED).count(),
+        "approved": counted.filter(status=Leave.Status.APPROVED).count(),
+        "extreme": counted.filter(status=Leave.Status.EXTREME).count(),
+        "rejected": counted.filter(status=Leave.Status.REJECTED).count(),
+        "pending": counted.filter(status=Leave.Status.PENDING).count(),
+        "cancelled": counted.filter(status=Leave.Status.CANCELLED).count(),
     }
 
     return render(request, "dashboard/employee_detail.html", {

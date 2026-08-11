@@ -199,11 +199,7 @@
 
         <div class="col-md-2">
           <span style="font-family:'IBM Plex Mono',monospace; font-size:12px; color:#2B2521;">
-            {% if leave.ratio_after %}
-              {{ leave.ratio_after.providers }}P : {{ leave.ratio_after.mas }}MA
-            {% else %}
-              —
-            {% endif %}
+            {{ leave.ratio_display }}
           </span>
         </div>
 

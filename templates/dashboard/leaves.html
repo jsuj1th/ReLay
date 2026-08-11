@@ -71,11 +71,7 @@
         {{ leave.start_date }}{% if leave.start_date != leave.end_date %}<br>→ {{ leave.end_date }}{% endif %}
       </div>
       <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:15px;color:{{ status_color }};">
-        {% if leave.ratio_before and leave.ratio_after %}
-          {{ leave.ratio_before.providers }}P:{{ leave.ratio_before.mas }}MA → {{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA
-        {% elif leave.ratio_after %}
-          {{ leave.ratio_after.providers }}P : {{ leave.ratio_after.mas }}MA
-        {% else %}—{% endif %}
+        {{ leave.ratio_display }}
       </div>
       <div class="col-md-3 d-flex align-items-center gap-2 flex-wrap">
         <span class="relay-badge-approved" style="font-family:'IBM Plex Mono',monospace;font-size:13px;letter-spacing:0.08em;">APPROVED</span>
@@ -99,11 +95,7 @@
         {{ leave.start_date }}{% if leave.start_date != leave.end_date %}<br>→ {{ leave.end_date }}{% endif %}
       </div>
       <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:15px;color:{{ status_color }};">
-        {% if leave.ratio_before and leave.ratio_after %}
-          {{ leave.ratio_before.providers }}P:{{ leave.ratio_before.mas }}MA → {{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA
-        {% elif leave.ratio_after %}
-          {{ leave.ratio_after.providers }}P : {{ leave.ratio_after.mas }}MA
-        {% else %}—{% endif %}
+        {{ leave.ratio_display }}
       </div>
       <div class="col-md-3 d-flex align-items-center gap-2 flex-wrap">
         <span class="relay-badge-rejected" style="font-family:'IBM Plex Mono',monospace;font-size:13px;letter-spacing:0.08em;">REJECTED</span>
@@ -123,11 +115,7 @@
         {{ leave.start_date }}{% if leave.start_date != leave.end_date %}<br>→ {{ leave.end_date }}{% endif %}
       </div>
       <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:15px;color:{{ status_color }};">
-        {% if leave.ratio_before and leave.ratio_after %}
-          {{ leave.ratio_before.providers }}P:{{ leave.ratio_before.mas }}MA → {{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA
-        {% elif leave.ratio_after %}
-          {{ leave.ratio_after.providers }}P : {{ leave.ratio_after.mas }}MA
-        {% else %}—{% endif %}
+        {{ leave.ratio_display }}
       </div>
       <div class="col-md-3 d-flex align-items-center gap-2 flex-wrap">
         <span class="relay-badge-extreme" style="font-family:'IBM Plex Mono',monospace;font-size:13px;letter-spacing:0.08em;">EXTREME</span>
@@ -155,11 +143,7 @@
         {{ leave.start_date }}{% if leave.start_date != leave.end_date %}<br>→ {{ leave.end_date }}{% endif %}
       </div>
       <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:15px;color:{{ status_color }};">
-        {% if leave.ratio_before and leave.ratio_after %}
-          {{ leave.ratio_before.providers }}P:{{ leave.ratio_before.mas }}MA → {{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA
-        {% elif leave.ratio_after %}
-          {{ leave.ratio_after.providers }}P : {{ leave.ratio_after.mas }}MA
-        {% else %}—{% endif %}
+        {{ leave.ratio_display }}
       </div>
       <div class="col-md-3 d-flex align-items-center gap-2 flex-wrap">
         <span class="relay-badge-cancelled" style="font-family:'IBM Plex Mono',monospace;font-size:13px;letter-spacing:0.08em;">CANCELLED</span>
@@ -180,11 +164,7 @@
         {{ leave.start_date }}{% if leave.start_date != leave.end_date %}<br>→ {{ leave.end_date }}{% endif %}
       </div>
       <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:15px;color:{{ status_color }};">
-        {% if leave.ratio_before and leave.ratio_after %}
-          {{ leave.ratio_before.providers }}P:{{ leave.ratio_before.mas }}MA → {{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA
-        {% elif leave.ratio_after %}
-          {{ leave.ratio_after.providers }}P : {{ leave.ratio_after.mas }}MA
-        {% else %}—{% endif %}
+        {{ leave.ratio_display }}
       </div>
       <div class="col-md-3 d-flex align-items-center gap-2 flex-wrap">
         <span class="relay-badge-pending" style="font-family:'IBM Plex Mono',monospace;font-size:13px;letter-spacing:0.08em;">PENDING</span>

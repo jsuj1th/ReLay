@@ -120,35 +120,35 @@
       <div class="col-md-4" style="font-family:'IBM Plex Sans',sans-serif;font-size:15px;color:#2B2521;">{{ leave.employee.name }}</div>
       <div class="col-md-3" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:#2B2521;">{{ leave.start_date }}{% if leave.start_date != leave.end_date %} – {{ leave.end_date }}{% endif %}</div>
       <div class="col-md-3"><span class="relay-badge-approved">Approved</span></div>
-      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{% if leave.ratio_after %}{{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA{% else %}—{% endif %}</div>
+      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{{ leave.ratio_display }}</div>
     </div>
     {% endwith %}{% elif leave.status == "REJECTED" %}{% with lc="#8A3A2E" %}
     <div class="row g-0 align-items-center" style="border-left:4px solid {{ lc }};padding:10px 18px;border-bottom:1px solid #E4DACB;">
       <div class="col-md-4" style="font-family:'IBM Plex Sans',sans-serif;font-size:15px;color:#2B2521;">{{ leave.employee.name }}</div>
       <div class="col-md-3" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:#2B2521;">{{ leave.start_date }}{% if leave.start_date != leave.end_date %} – {{ leave.end_date }}{% endif %}</div>
       <div class="col-md-3"><span class="relay-badge-rejected">Rejected</span></div>
-      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{% if leave.ratio_after %}{{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA{% else %}—{% endif %}</div>
+      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{{ leave.ratio_display }}</div>
     </div>
     {% endwith %}{% elif leave.status == "EXTREME" %}{% with lc="#C98B3A" %}
     <div class="row g-0 align-items-center" style="border-left:4px solid {{ lc }};padding:10px 18px;border-bottom:1px solid #E4DACB;">
       <div class="col-md-4" style="font-family:'IBM Plex Sans',sans-serif;font-size:15px;color:#2B2521;">{{ leave.employee.name }}</div>
       <div class="col-md-3" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:#2B2521;">{{ leave.start_date }}{% if leave.start_date != leave.end_date %} – {{ leave.end_date }}{% endif %}</div>
       <div class="col-md-3"><span class="relay-badge-extreme">Extreme</span></div>
-      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{% if leave.ratio_after %}{{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA{% else %}—{% endif %}</div>
+      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{{ leave.ratio_display }}</div>
     </div>
     {% endwith %}{% elif leave.status == "CANCELLED" %}{% with lc="#9A8D7E" %}
     <div class="row g-0 align-items-center" style="border-left:4px solid {{ lc }};padding:10px 18px;border-bottom:1px solid #E4DACB;">
       <div class="col-md-4" style="font-family:'IBM Plex Sans',sans-serif;font-size:15px;color:#2B2521;">{{ leave.employee.name }}</div>
       <div class="col-md-3" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:#2B2521;">{{ leave.start_date }}{% if leave.start_date != leave.end_date %} – {{ leave.end_date }}{% endif %}</div>
       <div class="col-md-3"><span class="relay-badge-cancelled">Cancelled</span></div>
-      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{% if leave.ratio_after %}{{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA{% else %}—{% endif %}</div>
+      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{{ leave.ratio_display }}</div>
     </div>
     {% endwith %}{% else %}{% with lc="#C98B3A" %}
     <div class="row g-0 align-items-center" style="border-left:4px solid {{ lc }};padding:10px 18px;border-bottom:1px solid #E4DACB;">
       <div class="col-md-4" style="font-family:'IBM Plex Sans',sans-serif;font-size:15px;color:#2B2521;">{{ leave.employee.name }}</div>
       <div class="col-md-3" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:#2B2521;">{{ leave.start_date }}{% if leave.start_date != leave.end_date %} – {{ leave.end_date }}{% endif %}</div>
       <div class="col-md-3"><span class="relay-badge-pending">Pending</span></div>
-      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{% if leave.ratio_after %}{{ leave.ratio_after.providers }}P:{{ leave.ratio_after.mas }}MA{% else %}—{% endif %}</div>
+      <div class="col-md-2" style="font-family:'IBM Plex Mono',monospace;font-size:14px;color:{{ lc }};">{{ leave.ratio_display }}</div>
     </div>
     {% endwith %}{% endif %}
   {% empty %}

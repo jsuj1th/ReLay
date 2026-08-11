@@ -55,6 +55,13 @@ def get_active_counts(location_id: int, start_date: date, end_date: date, exclud
             date__lte=end_date,
         ).values_list("employee_id", flat=True)
     )
+    # The employee whose leave we're evaluating counts as on duty even with no
+    # shift row: approving an earlier leave for the same day already deleted it,
+    # and we're deliberately ignoring that leave here.
+    # ...but only on a day that is scheduled at all, so a genuinely unscheduled
+    # day still falls through to the count-everyone fallback below.
+    if exclude_employee_id is not None and scheduled_ids:
+        scheduled_ids.add(exclude_employee_id)
 
     base_qs = Employee.objects.filter(location_id=location_id, is_active=True)
     # Fallback: only narrow to scheduled employees when shifts exist for the
