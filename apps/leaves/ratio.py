@@ -79,6 +79,13 @@ def get_active_counts(location_id: int, start_date: date, end_date: date, exclud
     return providers, mas
 
 
+def _staff(providers: int, mas: int) -> str:
+    """'2 providers and 1 MA' — used in coverage-issue messages."""
+    p = max(providers, 0)
+    m = max(mas, 0)
+    return f"{p} provider{'' if p == 1 else 's'} and {m} MA{'' if m == 1 else 's'}"
+
+
 def _ratio_outcome(p_after: int, ma_after: int, p_before: int, ma_before: int):
     """Determine status and employee-facing message for a given staffing count."""
     from apps.leaves.models import Leave
@@ -88,7 +95,8 @@ def _ratio_outcome(p_after: int, ma_after: int, p_before: int, ma_before: int):
             logger.debug(f"Ratio decision: NO_COVERAGE - providers={p_after}, mas={ma_after}")
         return (
             Leave.Status.REJECTED,
-            "Sorry, your leave cannot be approved — it would leave the location with no coverage. Please contact your manager.",
+            f"Sorry, your leave cannot be approved — it would lead to coverage issues, "
+            f"leaving the practice with {_staff(p_after, ma_after)}. Please contact your manager.",
             {"providers": p_before, "mas": ma_before},
             {"providers": p_after, "mas": ma_after},
         )
@@ -99,7 +107,8 @@ def _ratio_outcome(p_after: int, ma_after: int, p_before: int, ma_before: int):
             logger.debug(f"Ratio decision: REJECTED - ratio {p_after}:{ma_after} exceeds 3:2 threshold")
         return (
             Leave.Status.REJECTED,
-            "Sorry, your leave cannot be approved due to staffing requirements. Please contact your manager.",
+            f"Sorry, your leave cannot be approved — it would lead to coverage issues, "
+            f"leaving the practice with {_staff(p_after, ma_after)}. Please contact your manager.",
             {"providers": p_before, "mas": ma_before},
             {"providers": p_after, "mas": ma_after},
         )

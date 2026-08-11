@@ -323,7 +323,16 @@ def notify_leave_rejected(leave, send_immediately=True):
         else f"{leave.start_date.strftime('%b %d')} - {leave.end_date.strftime('%b %d')}"
     )
 
-    message = f"Your leave ({dates}) could not be approved due to staffing requirements. Contact your manager."
+    # Recompute rather than read leave.ratio_after — a manual rejection can come
+    # days after the request, so the stored counts are stale.
+    from apps.leaves.ratio import evaluate_leave, _staff
+
+    _, _, _, after = evaluate_leave(leave.employee, leave.start_date, leave.end_date)
+    if after:
+        impact = f"it would lead to coverage issues, leaving the practice with {_staff(after['providers'], after['mas'])}."
+    else:
+        impact = "staffing requirements."  # ratio checks skipped (front desk / management)
+    message = f"Your leave ({dates}) could not be approved — {impact} Contact your manager."
 
     return queue_notification(
         employee=leave.employee,
