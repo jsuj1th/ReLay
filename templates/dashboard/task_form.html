@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ action }} Task — Relay{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+  <h2 class="page-title">{{ action }} task</h2>
+  <div class="section-label" style="margin-top:4px">each person gets a text with a link to mark it done</div>
+</div>
+
+<div style="background:#F1EADD;border:1px solid #E4DACB;padding:24px;max-width:640px;">
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit" class="relay-btn">{{ action }} task</button>
+    <a href="{% url 'dashboard:tasks' %}" style="margin-left:12px;color:#8A3A2E;">Cancel</a>
+  </form>
+</div>
+{% endblock %}

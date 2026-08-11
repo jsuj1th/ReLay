@@ -4,6 +4,7 @@ from apps.leaves.models import Leave
 from apps.accounts.models import Employee
 from apps.shifts.models import Shift
 from apps.messaging.models import AdminContact
+from apps.tasks.models import Task
 
 # Generate 30-minute time choices (7am - 6pm only)
 TIME_CHOICES = [('', 'Select time...')]
@@ -140,3 +141,61 @@ class AdminContactForm(forms.ModelForm):
         if channel in (AdminContact.Channel.SMS, AdminContact.Channel.BOTH) and not cleaned.get("phone"):
             self.add_error("phone", "A mobile number is required for this notification mode.")
         return cleaned
+
+
+class TaskForm(forms.ModelForm):
+    """Edit a single assigned task. Proof, deadline and recurrence are the
+    manager's call."""
+
+    class Meta:
+        model = Task
+        fields = ("title", "description", "employee", "location", "due_date",
+                  "due_time", "notify_time", "nag_until_done", "proof", "recurrence")
+        widgets = {
+            "title": forms.TextInput(attrs={"class": "form-control"}),
+            "description": forms.Textarea(attrs={"class": "form-control", "rows": 3}),
+            "employee": forms.Select(attrs={"class": "form-control"}),
+            "location": forms.Select(attrs={"class": "form-control"}),
+            "due_date": forms.DateInput(attrs={"type": "date", "class": "form-control"}),
+            "due_time": forms.TimeInput(attrs={"type": "time", "class": "form-control"}),
+            "notify_time": forms.TimeInput(attrs={"type": "time", "class": "form-control"}),
+            "proof": forms.Select(attrs={"class": "form-control"}),
+            "recurrence": forms.Select(attrs={"class": "form-control"}),
+        }
+        help_texts = {
+            "due_time": "Deadline time of day. Leave blank for end of day.",
+            "notify_time": "Recurring tasks are created and texted at this time.",
+            "nag_until_done": "Text every 24 hours after the deadline until it's done.",
+            "proof": "What the employee must submit when marking this done.",
+            "recurrence": "Repeats are generated hourly by the run_tasks command.",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "employee" in self.fields:
+            self.fields["employee"].queryset = Employee.objects.filter(
+                is_active=True
+            ).order_by("name")
+        self.fields["location"].required = False
+        self.fields["description"].required = False
+        self.fields["due_time"].required = False
+
+
+class TaskCreateForm(TaskForm):
+    """Assignment form: the same task can be handed to several people at once,
+    producing one independent task each."""
+
+    employees = forms.ModelMultipleChoiceField(
+        queryset=Employee.objects.none(),
+        widget=forms.SelectMultiple(attrs={"class": "form-control", "size": 8}),
+        help_text="Pick one or more. Each person gets their own copy of this task.",
+    )
+
+    class Meta(TaskForm.Meta):
+        fields = tuple(f for f in TaskForm.Meta.fields if f != "employee")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["employees"].queryset = Employee.objects.filter(
+            is_active=True
+        ).order_by("name")

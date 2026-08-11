@@ -37,5 +37,9 @@ urlpatterns = [
     path("settings/contacts/<int:pk>/delete/", views.admin_contact_delete, name="admin_contact_delete"),
     path("settings/contacts/<int:pk>/toggle/", views.admin_contact_toggle, name="admin_contact_toggle"),
     path("sms/", views.sms_log_list, name="sms_logs"),
+    path("tasks/", views.task_list, name="tasks"),
+    path("tasks/new/", views.task_create, name="task_create"),
+    path("tasks/<int:pk>/edit/", views.task_edit, name="task_edit"),
+    path("tasks/<int:pk>/delete/", views.task_delete, name="task_delete"),
     path("locations/<int:pk>/", views.location_detail, name="location_detail"),
 ]

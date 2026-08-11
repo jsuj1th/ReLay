@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Tasks — Relay{% endblock %}
+
+{% block content %}
+<div class="mb-4" style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+  <div>
+    <h2 class="page-title">Tasks</h2>
+    <div class="section-label" style="margin-top:4px">assigned work, and who has finished it</div>
+  </div>
+  <a href="{% url 'dashboard:task_create' %}" class="relay-btn">Assign a task</a>
+</div>
+
+<div style="background:#F1EADD;border:1px solid #E4DACB;padding:14px 18px;margin-bottom:20px;">
+  <form method="get" class="row g-2 align-items-end">
+    <div class="col-auto">
+      <label style="font-family:'IBM Plex Mono',monospace;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#9A8D7E;display:block;margin-bottom:6px;">Status</label>
+      <select name="status" style="font-family:'IBM Plex Sans',sans-serif;font-size:14px;background:#FBF9F4;border:1px solid #D6CBBA;border-radius:0;color:#2B2521;padding:6px 10px;">
+        <option value="">All</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-auto">
+      <label style="font-family:'IBM Plex Mono',monospace;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#9A8D7E;display:block;margin-bottom:6px;">Employee</label>
+      <select name="employee" style="font-family:'IBM Plex Sans',sans-serif;font-size:14px;background:#FBF9F4;border:1px solid #D6CBBA;border-radius:0;color:#2B2521;padding:6px 10px;">
+        <option value="">All</option>
+        {% for e in employees %}
+          <option value="{{ e.id }}" {% if selected_employee == e.id|stringformat:"s" %}selected{% endif %}>{{ e.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-auto">
+      <label style="font-family:'IBM Plex Mono',monospace;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#9A8D7E;display:block;margin-bottom:6px;">Location</label>
+      <select name="location" style="font-family:'IBM Plex Sans',sans-serif;font-size:14px;background:#FBF9F4;border:1px solid #D6CBBA;border-radius:0;color:#2B2521;padding:6px 10px;">
+        <option value="">All</option>
+        {% for l in locations %}
+          <option value="{{ l.id }}" {% if selected_location == l.id|stringformat:"s" %}selected{% endif %}>{{ l.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-auto"><button type="submit" class="relay-btn">Filter</button></div>
+  </form>
+</div>
+
+<table class="table">
+  <thead>
+    <tr><th>Task</th><th>Assigned to</th><th>Due</th><th>Status</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for task in tasks %}
+      <tr>
+        <td>
+          {{ task.title }}
+          {% if task.recurrence %}<span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#9A8D7E;"> · {{ task.get_recurrence_display|lower }}</span>{% endif %}
+          {% if task.nag_until_done %}<span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#8A3A2E;"> · nags</span>{% endif %}
+        </td>
+        <td>{{ task.employee.name }}</td>
+        <td>
+          {{ task.due_date|date:"M j" }}{% if task.due_time %} {{ task.due_time|time:"g:i A" }}{% endif %}
+          {% if task.is_overdue %}<span style="color:#C1440E;"> · overdue</span>{% endif %}
+        </td>
+        <td>
+          {% if task.status == "DONE" %}<span style="color:#5F7A52;">Done</span>
+          {% elif task.status == "BLOCKED" %}<span style="color:#C1440E;" title="{{ task.blocked_reason }}">Can't do</span>
+          {% else %}<span style="color:#9A8D7E;">Open</span>{% endif %}
+        </td>
+        <td style="text-align:right;white-space:nowrap;">
+          <a href="{% url 'dashboard:task_edit' task.pk %}" class="relay-btn" style="font-size:12px;padding:4px 10px;">Edit</a>
+          <form method="post" action="{% url 'dashboard:task_delete' task.pk %}" class="d-inline"
+                data-confirm="Delete this task{% if task.occurrences.exists %} and its {{ task.occurrences.count }} generated repeat(s){% endif %}?">
+            {% csrf_token %}
+            <button type="submit" class="relay-btn" style="font-size:12px;padding:4px 10px;color:#C1440E;">Delete</button>
+          </form>
+        </td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="5" style="color:#9A8D7E;">No tasks yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

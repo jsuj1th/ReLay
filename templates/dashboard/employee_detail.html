@@ -222,4 +222,29 @@
 
 </div>
 
+<div style="background:#F1EADD;border:1px solid #E4DACB;padding:20px;margin-top:24px;">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+    <h3 style="font-family:'Spectral',serif; font-size:20px; font-weight:600; color:#2B2521; margin:0;">Tasks</h3>
+    <a href="{% url 'dashboard:tasks' %}?employee={{ employee.pk }}" style="color:#8A3A2E;font-size:14px;">See all</a>
+  </div>
+  <table class="table" style="margin:0;">
+    <tbody>
+      {% for task in tasks %}
+        <tr>
+          <td>{{ task.title }}</td>
+          <td style="color:#9A8D7E;">{{ task.due_date|date:"M j" }}{% if task.due_time %} {{ task.due_time|time:"g:i A" }}{% endif %}</td>
+          <td style="text-align:right;">
+            {% if task.status == "DONE" %}<span style="color:#5F7A52;">Done</span>
+            {% elif task.status == "BLOCKED" %}<span style="color:#C1440E;">Can't do</span>
+            {% elif task.is_overdue %}<span style="color:#C1440E;">Overdue</span>
+            {% else %}<span style="color:#9A8D7E;">Open</span>{% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td style="color:#9A8D7E;">No tasks assigned.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
 {% endblock %}

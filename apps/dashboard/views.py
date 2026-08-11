@@ -21,7 +21,9 @@ from apps.messaging.models import SmsLog
 from apps.messaging.sms import send_sms
 from apps.leaves.ratio import get_active_counts
 from apps.shifts.models import Shift
-from apps.dashboard.forms import ShiftForm, AdminContactForm
+from apps.messaging.notifications import notify_task_assigned
+from apps.tasks.models import Task
+from apps.dashboard.forms import ShiftForm, AdminContactForm, TaskForm, TaskCreateForm
 
 logger = logging.getLogger(__name__)
 
@@ -1051,6 +1053,7 @@ def employee_detail(request, pk):
         "leave_stats": leave_stats,
         "today": today,
         "public_url": request.build_absolute_uri(public_schedule_path(employee)),
+        "tasks": Task.objects.filter(employee=employee).select_related("location")[:20],
     })
 
 
@@ -1335,3 +1338,75 @@ def admin_contact_toggle(request, pk):
     contact.save(update_fields=["is_active"])
     messages.success(request, f"{contact.name} alerts {'resumed' if contact.is_active else 'paused'}.")
     return redirect("dashboard:notification_settings")
+
+
+# Employee tasks
+
+
+@login_required
+def task_list(request):
+    """All assigned tasks, filterable by status, employee and location."""
+    tasks = Task.objects.select_related("employee", "location")
+
+    status = request.GET.get("status", "")
+    employee_id = request.GET.get("employee", "")
+    location_id = request.GET.get("location", "")
+    if status:
+        tasks = tasks.filter(status=status)
+    if employee_id:
+        tasks = tasks.filter(employee_id=employee_id)
+    if location_id:
+        tasks = tasks.filter(location_id=location_id)
+
+    return render(request, "dashboard/tasks.html", {
+        "tasks": tasks,
+        "statuses": Task.Status.choices,
+        "employees": Employee.objects.filter(is_active=True).order_by("name"),
+        "locations": Location.objects.all(),
+        "selected_status": status,
+        "selected_employee": employee_id,
+        "selected_location": location_id,
+    })
+
+
+@login_required
+def task_create(request):
+    """Assign a task to one or more employees. Each gets an independent copy."""
+    form = TaskCreateForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        fields = dict(form.cleaned_data)
+        employees = fields.pop("employees")
+        for employee in employees:
+            task = Task.objects.create(employee=employee, **fields)
+            logger.info("Task created: id=%s employee=%s", task.pk, employee.name)
+            notify_task_assigned(task)
+        names = ", ".join(e.name for e in employees)
+        messages.success(request, f"Task assigned to {names}. SMS queued.")
+        return redirect("dashboard:tasks")
+    return render(request, "dashboard/task_form.html", {"form": form, "action": "Assign"})
+
+
+@login_required
+def task_edit(request, pk):
+    task = get_object_or_404(Task, pk=pk)
+    form = TaskForm(request.POST or None, instance=task)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        logger.info("Task updated: id=%s", task.pk)
+        messages.success(request, "Task updated. No SMS sent — assigning is what notifies.")
+        return redirect("dashboard:tasks")
+    return render(request, "dashboard/task_form.html",
+                  {"form": form, "task": task, "action": "Edit"})
+
+
+@login_required
+def task_delete(request, pk):
+    task = get_object_or_404(Task, pk=pk)
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+    occurrences = task.occurrences.count()
+    task.delete()  # cascades to occurrences — deleting a series ends the series
+    logger.info("Task deleted: id=%s occurrences=%d", pk, occurrences)
+    extra = f" and {occurrences} generated repeat(s)" if occurrences else ""
+    messages.success(request, f"Task deleted{extra}.")
+    return redirect("dashboard:tasks")

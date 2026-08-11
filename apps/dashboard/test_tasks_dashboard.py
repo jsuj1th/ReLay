@@ -1,0 +1,130 @@
+from datetime import time, timedelta
+from unittest.mock import patch
+
+from django.contrib.auth.models import User
+from django.test import TestCase
+from django.utils import timezone
+
+from apps.accounts.models import Employee
+from apps.tasks.models import Task
+
+
+class TaskDashboardTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("mgr", password="pw12345!")
+        self.client.force_login(self.user)
+        self.emp = Employee.objects.create(
+            name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
+        )
+
+    def form_data(self, **overrides):
+        data = {
+            "title": "Restock room 3",
+            "description": "",
+            "employees": [self.emp.id],
+            "location": "",
+            "due_date": (timezone.localdate() + timedelta(days=1)).isoformat(),
+            "due_time": "",
+            "notify_time": "08:00",
+            "nag_until_done": "",
+            "proof": Task.Proof.NONE,
+            "recurrence": "",
+        }
+        data.update(overrides)
+        return data
+
+    def test_list_requires_login(self):
+        self.client.logout()
+        r = self.client.get("/dashboard/tasks/")
+        self.assertEqual(r.status_code, 302)
+
+    def test_list_shows_tasks(self):
+        Task.objects.create(title="Restock room 3", employee=self.emp,
+                            due_date=timezone.localdate())
+        r = self.client.get("/dashboard/tasks/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Restock room 3")
+
+    def test_list_filters_by_status(self):
+        Task.objects.create(title="Alpha task", employee=self.emp,
+                            due_date=timezone.localdate())
+        Task.objects.create(title="Beta task", employee=self.emp,
+                            due_date=timezone.localdate(), status=Task.Status.DONE)
+        r = self.client.get("/dashboard/tasks/", {"status": "DONE"})
+        self.assertContains(r, "Beta task")
+        self.assertNotContains(r, "Alpha task")
+
+    def test_create_saves_the_task_and_texts_the_employee(self):
+        with patch("apps.dashboard.views.notify_task_assigned") as notify:
+            r = self.client.post("/dashboard/tasks/new/",
+                                 self.form_data(proof=Task.Proof.NOTE))
+        self.assertEqual(r.status_code, 302)
+        task = Task.objects.get(title="Restock room 3")
+        self.assertEqual(task.proof, Task.Proof.NOTE)
+        self.assertEqual(task.employee, self.emp)
+        notify.assert_called_once_with(task)
+
+    def test_create_stores_due_time_and_nag_flag(self):
+        with patch("apps.dashboard.views.notify_task_assigned"):
+            self.client.post("/dashboard/tasks/new/",
+                             self.form_data(due_time="14:30", nag_until_done="on"))
+        task = Task.objects.get(title="Restock room 3")
+        self.assertEqual(task.due_time, time(14, 30))
+        self.assertTrue(task.nag_until_done)
+
+    def test_bulk_assign_creates_one_task_per_employee(self):
+        second = Employee.objects.create(
+            name="Grace", phone="+15550002222", employee_type=Employee.Type.PROVIDER,
+        )
+        third = Employee.objects.create(
+            name="Linus", phone="+15550003333", employee_type=Employee.Type.PROVIDER,
+        )
+        with patch("apps.dashboard.views.notify_task_assigned") as notify:
+            self.client.post(
+                "/dashboard/tasks/new/",
+                self.form_data(employees=[self.emp.id, second.id, third.id]),
+            )
+        tasks = Task.objects.filter(title="Restock room 3")
+        self.assertEqual(tasks.count(), 3)
+        self.assertEqual(
+            sorted(t.employee.name for t in tasks), ["Ada", "Grace", "Linus"],
+        )
+        self.assertEqual(notify.call_count, 3)
+
+    def test_edit_updates_without_texting(self):
+        task = Task.objects.create(title="Old title", employee=self.emp,
+                                   due_date=timezone.localdate())
+        with patch("apps.dashboard.views.notify_task_assigned") as notify:
+            self.client.post(f"/dashboard/tasks/{task.pk}/edit/", {
+                "title": "New title",
+                "description": "",
+                "employee": self.emp.id,
+                "location": "",
+                "due_date": task.due_date.isoformat(),
+                "due_time": "",
+                "notify_time": "08:00",
+                "nag_until_done": "",
+                "proof": Task.Proof.NONE,
+                "recurrence": "",
+            })
+        task.refresh_from_db()
+        self.assertEqual(task.title, "New title")
+        notify.assert_not_called()
+
+    def test_delete_removes_the_task(self):
+        task = Task.objects.create(title="Gone", employee=self.emp,
+                                   due_date=timezone.localdate())
+        self.client.post(f"/dashboard/tasks/{task.pk}/delete/")
+        self.assertFalse(Task.objects.filter(pk=task.pk).exists())
+
+    def test_employee_detail_lists_that_employees_tasks(self):
+        other = Employee.objects.create(
+            name="Grace", phone="+15550002222", employee_type=Employee.Type.PROVIDER,
+        )
+        Task.objects.create(title="Ada task", employee=self.emp,
+                            due_date=timezone.localdate())
+        Task.objects.create(title="Grace task", employee=other,
+                            due_date=timezone.localdate())
+        r = self.client.get(f"/dashboard/employees/{self.emp.pk}/")
+        self.assertContains(r, "Ada task")
+        self.assertNotContains(r, "Grace task")
