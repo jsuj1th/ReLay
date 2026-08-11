@@ -2,7 +2,7 @@
 
 > **Project:** Relay (Hospital Leave Management System)
 > **Stack:** Django 5.2 · Telnyx SMS · Celery · AWS ECS Fargate
-> **Last updated:** 2026-07-05
+> **Last updated:** 2026-08-11
 
 ---
 
@@ -31,6 +31,7 @@
 - [x] GitHub Actions CI/CD pipeline to AWS ECS Fargate
 - [x] AWS production infrastructure (ECS, RDS, ElastiCache, S3, CloudFront)
 - [x] 35 unit tests (ratio engine + SMS parser)
+- [x] **Employee tasks:** assign one-off and recurring tasks to one or many employees, SMS with a signed completion link, deadline chasing with optional 24-hour nagging, admin alerts on blocked and overdue, Done (with note/photo proof) or Can't-do (with reason), per-employee task list on the employee page
 
 ---
 
@@ -43,6 +44,10 @@
 - [ ] **Loyalty points system:** activate the stubbed `LoyaltyPoint` model (points per leave taken, per year of service)
 - [ ] **Manager leave override:** web UI button to override auto-SMS decisions on dashboard
 - [ ] **Push notifications:** browser push when new EXTREME/PENDING leave arrives
+- [ ] **Teams / email task notifications:** second and third channels inside `notify_task_assigned` and `notify_task_pending`
+- [ ] **Task completion over SMS:** let employees reply `DONE <code>` instead of opening the link
+- [ ] **Recurring look-ahead:** show upcoming generated occurrences on the dashboard before their notify time
+- [ ] **Revocable task links:** per-task stored token so a link can be killed before its 30-day expiry
 - [ ] **NLP response improvement:** detect ambiguous dates and ask clarifying follow-up via SMS
 - [ ] **Multi-language SMS support:** Spanish translation of leave responses
 - [ ] **Leave calendar view:** month-grid showing who is out on each day per location
