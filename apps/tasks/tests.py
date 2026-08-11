@@ -281,3 +281,172 @@ class TaskPageTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(task.status, Task.Status.DONE)
         self.assertEqual(task.completed_at, first_completed_at)
+
+
+class RunTasksRecurrenceTests(TestCase):
+    def setUp(self):
+        self.emp = Employee.objects.create(
+            name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
+        )
+        self.today = timezone.localdate()
+        self.yesterday = self.today - timedelta(days=1)
+
+    def run_at(self, day, hour, minute=0):
+        """Run the command as if the local clock read `day` at `hour:minute`."""
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        stamp = f"{day.isoformat()}T{hour:02d}:{minute:02d}"
+        with patch("apps.tasks.management.commands.run_tasks.notify_task_assigned") as assigned, \
+             patch("apps.tasks.management.commands.run_tasks.notify_task_pending") as pending, \
+             patch("apps.tasks.management.commands.run_tasks.send_task_admin_alert") as alert:
+            call_command("run_tasks", "--now", stamp)
+        return assigned, pending, alert
+
+    def make_head(self, recurrence, notify_hour=8, due_date=None):
+        return Task.objects.create(
+            title="Open the clinic", employee=self.emp,
+            due_date=due_date or self.yesterday,
+            recurrence=recurrence,
+            notify_time=time(notify_hour, 0),
+        )
+
+    def test_daily_head_fires_once_its_notify_time_has_passed(self):
+        head = self.make_head(Task.Recurrence.DAILY, notify_hour=8)
+
+        self.run_at(self.today, 7)
+        self.assertEqual(head.occurrences.count(), 0)
+
+        assigned, _, _ = self.run_at(self.today, 9)
+        occurrences = head.occurrences.all()
+        self.assertEqual(occurrences.count(), 1)
+        self.assertEqual(occurrences[0].due_date, self.today)
+        self.assertEqual(occurrences[0].title, "Open the clinic")
+        self.assertEqual(occurrences[0].status, Task.Status.OPEN)
+        self.assertEqual(occurrences[0].recurrence, Task.Recurrence.ONCE)
+        self.assertEqual(assigned.call_count, 1)
+
+    def test_a_second_run_the_same_day_creates_nothing(self):
+        head = self.make_head(Task.Recurrence.DAILY, notify_hour=8)
+        self.run_at(self.today, 9)
+        assigned, _, _ = self.run_at(self.today, 10)
+
+        self.assertEqual(head.occurrences.count(), 1)
+        self.assertEqual(assigned.call_count, 0)
+
+    def test_occurrences_inherit_the_heads_settings(self):
+        head = Task.objects.create(
+            title="Deep clean", employee=self.emp, due_date=self.yesterday,
+            recurrence=Task.Recurrence.DAILY, notify_time=time(6, 0),
+            due_time=time(17, 0), nag_until_done=True, proof=Task.Proof.PHOTO,
+            description="Both treatment rooms",
+        )
+        self.run_at(self.today, 7)
+        occurrence = head.occurrences.get()
+        self.assertEqual(occurrence.due_time, time(17, 0))
+        self.assertEqual(occurrence.notify_time, time(6, 0))
+        self.assertTrue(occurrence.nag_until_done)
+        self.assertEqual(occurrence.proof, Task.Proof.PHOTO)
+        self.assertEqual(occurrence.description, "Both treatment rooms")
+
+    def test_weekly_head_only_fires_on_its_weekday(self):
+        head = self.make_head(
+            Task.Recurrence.WEEKLY, due_date=self.today - timedelta(days=7),
+        )
+        self.run_at(self.today + timedelta(days=1), 9)
+        self.assertEqual(head.occurrences.count(), 0)
+
+        self.run_at(self.today + timedelta(days=7), 9)
+        self.assertEqual(head.occurrences.count(), 1)
+
+    def test_one_off_tasks_are_never_cloned(self):
+        head = Task.objects.create(
+            title="One time thing", employee=self.emp, due_date=self.yesterday,
+        )
+        self.run_at(self.today, 9)
+        self.assertEqual(head.occurrences.count(), 0)
+
+    def test_inactive_employees_are_skipped(self):
+        head = self.make_head(Task.Recurrence.DAILY)
+        self.emp.is_active = False
+        self.emp.save(update_fields=["is_active"])
+        self.run_at(self.today, 9)
+        self.assertEqual(head.occurrences.count(), 0)
+
+
+class RunTasksPendingTests(TestCase):
+    def setUp(self):
+        self.emp = Employee.objects.create(
+            name="Ada", phone="+15550001111", employee_type=Employee.Type.PROVIDER,
+        )
+        self.today = timezone.localdate()
+
+    def run_at(self, day, hour, minute=0):
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        stamp = f"{day.isoformat()}T{hour:02d}:{minute:02d}"
+        with patch("apps.tasks.management.commands.run_tasks.notify_task_assigned") as assigned, \
+             patch("apps.tasks.management.commands.run_tasks.notify_task_pending") as pending, \
+             patch("apps.tasks.management.commands.run_tasks.send_task_admin_alert") as alert:
+            call_command("run_tasks", "--now", stamp)
+        return assigned, pending, alert
+
+    def test_task_past_its_due_time_is_chased_once_and_alerts_admins(self):
+        task = Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=self.today, due_time=time(12, 0),
+        )
+        _, pending, alert = self.run_at(self.today, 11)
+        self.assertEqual(pending.call_count, 0)
+
+        _, pending, alert = self.run_at(self.today, 13)
+        self.assertEqual(pending.call_count, 1)
+        alert.assert_called_once_with(task, "pending")
+
+        task.refresh_from_db()
+        self.assertIsNotNone(task.pending_notified_at)
+
+    def test_without_the_nag_flag_it_is_chased_only_once(self):
+        Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=self.today, due_time=time(12, 0),
+        )
+        self.run_at(self.today, 13)
+        _, pending, alert = self.run_at(self.today + timedelta(days=3), 13)
+
+        self.assertEqual(pending.call_count, 0)
+        self.assertEqual(alert.call_count, 0)
+
+    def test_nagging_task_re_notifies_after_24_hours_but_not_before(self):
+        Task.objects.create(
+            title="Restock room 3", employee=self.emp,
+            due_date=self.today, due_time=time(12, 0), nag_until_done=True,
+        )
+        self.run_at(self.today, 13)
+
+        _, pending, alert = self.run_at(self.today, 20)
+        self.assertEqual(pending.call_count, 0)
+
+        _, pending, alert = self.run_at(self.today + timedelta(days=1), 14)
+        self.assertEqual(pending.call_count, 1)
+        # the admin heard about it the first time; nags are the employee's problem
+        self.assertEqual(alert.call_count, 0)
+
+    def test_a_task_due_today_with_no_due_time_is_not_yet_late(self):
+        Task.objects.create(
+            title="Restock room 3", employee=self.emp, due_date=self.today,
+        )
+        _, pending, _ = self.run_at(self.today, 23)
+        self.assertEqual(pending.call_count, 0)
+
+    def test_finished_tasks_are_never_chased(self):
+        for status in (Task.Status.DONE, Task.Status.BLOCKED):
+            Task.objects.create(
+                title=f"Old {status}", employee=self.emp,
+                due_date=self.today - timedelta(days=2), status=status,
+            )
+        _, pending, _ = self.run_at(self.today, 9)
+        self.assertEqual(pending.call_count, 0)

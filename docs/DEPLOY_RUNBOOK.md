@@ -182,3 +182,16 @@ cd infra/terraform && terraform destroy
 - `ecs.tf`: injects `HTTPS_ENABLED` + `CSRF_TRUSTED_ORIGINS`.
 - `deploy.yml`: added the DB-migrate step before each rollout.
 - `.gitignore`: excludes `terraform.tfvars` + state (they hold secrets).
+
+## Employee tasks
+
+`run_tasks` must run every hour. Nothing in the app schedules it, and without it
+recurring tasks are never created and overdue tasks are never chased.
+
+    python manage.py run_tasks
+
+Wire it to cron on singlebox, or an EventBridge-scheduled ECS task in
+production. It is idempotent — an extra run in the same hour is a no-op.
+
+`SITE_BASE_URL` must also be set to the real public origin, or every link texted
+to an employee will point at `localhost:8000`.
