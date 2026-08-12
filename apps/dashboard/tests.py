@@ -1135,3 +1135,24 @@ class CombinedScheduleTests(TestCase):
         self.client.post(url, {"action": "confirm"})  # toggles back off
         self.shift.refresh_from_db()
         self.assertFalse(self.shift.confirmed)
+
+
+class WeeklyPlannerDaysTests(TestCase):
+    """Planner columns match the combined schedule: prev Saturday + Mon–Sat, no Sunday."""
+
+    def setUp(self):
+        self.client = Client()
+        User.objects.create_user(username='admin', password='admin123')
+        self.client.login(username='admin', password='admin123')
+        self.loc = Location.objects.create(name="RRP", address="a", city="c", state="TX")
+
+    def test_days_start_prev_saturday_and_exclude_sunday(self):
+        monday = date(2026, 7, 20)  # a Monday
+        resp = self.client.get("/dashboard/planner/", {"location": self.loc.id, "date": monday.isoformat()})
+        self.assertEqual(resp.status_code, 200)
+        dates = [d["date"] for d in resp.context["days"]]
+        self.assertEqual(dates[0], date(2026, 7, 18))   # previous Saturday
+        self.assertEqual(dates[-1], date(2026, 7, 25))  # Saturday of this week
+        self.assertEqual(len(dates), 7)
+        self.assertNotIn(date(2026, 7, 19), dates)      # Sunday omitted
+        self.assertNotIn(date(2026, 7, 26), dates)      # next Sunday omitted
