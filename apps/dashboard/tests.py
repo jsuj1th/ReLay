@@ -1124,6 +1124,15 @@ class CombinedScheduleTests(TestCase):
         self.assertIn("Dr. Valmiki", html)
         self.assertIn("9-4", html)  # compact_time
 
+    def test_remind_button_present_and_sends(self):
+        """Remind moved here from the Shifts tab: button renders and texts the employee."""
+        from unittest.mock import patch
+        resp = self.client.get("/dashboard/combined/", {"date": self.monday.isoformat()})
+        self.assertIn(f"/dashboard/shifts/{self.shift.id}/remind/", resp.content.decode())
+        with patch("apps.messaging.notifications.send_sms", return_value=True) as mock_send:
+            self.client.post(f"/dashboard/shifts/{self.shift.id}/remind/")
+        mock_send.assert_called_once()
+
     def test_toggle_confirm_and_flag(self):
         url = f"/dashboard/shifts/{self.shift.id}/toggle-status/"
         self.client.post(url, {"action": "confirm"})

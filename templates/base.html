@@ -863,9 +863,9 @@
       <a class="nav-link {% if 'leave' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'dashboard:leaves' %}">
         <i class="bi bi-calendar-check"></i>Leaves
       </a>
-      <a class="nav-link {% if request.resolver_match.url_name == 'shifts' %}active{% endif %}" href="{% url 'dashboard:shifts' %}">
-        <i class="bi bi-clock"></i>Shifts
-      </a>
+      {# Shifts (single-day list) dropped from the nav — the Combined Schedule and
+         Weekly Planner cover it. The route stays live: the add/edit shift forms
+         still redirect there. #}
       <a class="nav-link {% if request.resolver_match.url_name == 'weekly_planner' %}active{% endif %}" href="{% url 'dashboard:weekly_planner' %}">
         <i class="bi bi-calendar2-week"></i>Weekly Planner
       </a>
