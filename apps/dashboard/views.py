@@ -592,7 +592,12 @@ def weekly_planner(request):
 
     # Get Monday of this week
     week_start = week_date - timedelta(days=week_date.weekday())
-    week_end = week_start + timedelta(days=6)
+    # Same columns as the combined schedule: previous Saturday, then Mon–Sat.
+    # Sunday is skipped, so match on the exact dates rather than a range.
+    day_dates = [week_start - timedelta(days=2)] + [
+        week_start + timedelta(days=i) for i in range(6)
+    ]
+    week_end = day_dates[-1]
 
     locations = Location.objects.all()
     selected_location = None
@@ -621,8 +626,7 @@ def weekly_planner(request):
             | Q(location__isnull=True, employee__location=selected_location)
             | Q(location__isnull=True, employee__location__isnull=True,
                 employee__employee_locations__location=selected_location),
-            date__gte=week_start,
-            date__lte=week_end,
+            date__in=day_dates,
         ).select_related("employee").order_by("date", "start_time").distinct()
 
         for shift in shifts:
@@ -639,23 +643,24 @@ def weekly_planner(request):
         leaves = Leave.objects.filter(
             Q(employee__location=selected_location)
             | Q(employee__employee_locations__location=selected_location),
-            start_date__lte=week_end,
-            end_date__gte=week_start,
+            start_date__lte=day_dates[-1],
+            end_date__gte=day_dates[0],
             status__in=[Leave.Status.APPROVED, Leave.Status.EXTREME],
         ).select_related("employee").distinct()
+        shown = set(day_dates)  # skip Sunday, which has no column
         for lv in leaves:
-            d = max(lv.start_date, week_start)
-            last = min(lv.end_date, week_end)
+            d = max(lv.start_date, day_dates[0])
+            last = min(lv.end_date, day_dates[-1])
             while d <= last:
-                key = d.isoformat()
-                leave_names_by_date.setdefault(key, []).append(lv.employee.name)
-                leave_ids_by_date.setdefault(key, []).append(lv.employee_id)
+                if d in shown:
+                    key = d.isoformat()
+                    leave_names_by_date.setdefault(key, []).append(lv.employee.name)
+                    leave_ids_by_date.setdefault(key, []).append(lv.employee_id)
                 d += timedelta(days=1)
 
     # Build week days
     days = []
-    for i in range(7):
-        day = week_start + timedelta(days=i)
+    for day in day_dates:
         days.append({
             "date": day,
             "day_name": day.strftime("%A"),

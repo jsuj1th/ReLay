@@ -863,9 +863,7 @@
       <a class="nav-link {% if 'leave' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'dashboard:leaves' %}">
         <i class="bi bi-calendar-check"></i>Leaves
       </a>
-      <a class="nav-link {% if request.resolver_match.url_name == 'shifts' %}active{% endif %}" href="{% url 'dashboard:shifts' %}">
-        <i class="bi bi-clock"></i>Shifts
-      </a>
+      {# Shifts list is off the nav; its route stays live for the add/edit redirects. #}
       <a class="nav-link {% if 'task' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'dashboard:tasks' %}">
         <i class="bi bi-check2-square"></i>Tasks
       </a>

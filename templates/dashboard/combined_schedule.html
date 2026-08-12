@@ -29,6 +29,7 @@
   .cs-legend span { display: inline-flex; align-items: center; gap: 6px; }
   .cs-swatch { width: 14px; height: 14px; border: 1px solid #C4B7A6; display: inline-block; }
   .cs-del { color: #C1440E; }
+  .cs-remind { color: #5F7A52; }
   .cs-add { margin-top: 4px; }
   .cs-add summary { cursor: pointer; font-family: 'IBM Plex Mono', monospace; font-size: 11px;
                     color: #8A3A2E; list-style: none; }
@@ -58,7 +59,7 @@
   <span><span class="cs-swatch" style="background:#9FE0E0;"></span> Confirmed</span>
   <span><span class="cs-swatch" style="background:#FBF9F4;"></span> Not confirmed</span>
   <span><span class="cs-swatch" style="background:#FCE38A;"></span> Needs attention</span>
-  <span style="color:#9A8D7E;">Click a name to confirm · <b>!</b> to flag · <b>✕</b> to remove · <b>+ assign</b> to schedule someone</span>
+  <span style="color:#9A8D7E;">Click a name to confirm · <b>!</b> to flag · <b>✉</b> to text a reminder · <b>✕</b> to remove · <b>+ assign</b> to schedule someone</span>
 </div>
 
 <div class="d-flex align-items-center gap-2 mb-3" style="flex-wrap:wrap;">
@@ -92,6 +93,11 @@
             <form method="post" action="{% url 'dashboard:shift_toggle_status' s.pk %}" style="display:inline;margin:0;">
               {% csrf_token %}<input type="hidden" name="action" value="flag">
               <button type="submit" class="cs-flag" title="Flag for attention">!</button>
+            </form>
+            <form method="post" action="{% url 'dashboard:shift_remind' s.pk %}" style="display:inline;margin:0;"
+                  data-confirm="Text {{ s.employee.name|escapejs }} a reminder of this shift?">
+              {% csrf_token %}
+              <button type="submit" class="cs-flag cs-remind" title="Send reminder SMS">✉</button>
             </form>
             <button type="button" class="cs-flag cs-del" data-url="{% url 'dashboard:api_delete_shift' s.pk %}"
                     title="Remove shift">✕</button>

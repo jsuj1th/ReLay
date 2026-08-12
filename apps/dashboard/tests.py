@@ -1124,6 +1124,15 @@ class CombinedScheduleTests(TestCase):
         self.assertIn("Dr. Valmiki", html)
         self.assertIn("9-4", html)  # compact_time
 
+    def test_remind_button_present_and_sends(self):
+        """Remind moved here from the Shifts tab: button renders and texts the employee."""
+        from unittest.mock import patch
+        resp = self.client.get("/dashboard/combined/", {"date": self.monday.isoformat()})
+        self.assertIn(f"/dashboard/shifts/{self.shift.id}/remind/", resp.content.decode())
+        with patch("apps.messaging.notifications.send_sms", return_value=True) as mock_send:
+            self.client.post(f"/dashboard/shifts/{self.shift.id}/remind/")
+        mock_send.assert_called_once()
+
     def test_toggle_confirm_and_flag(self):
         url = f"/dashboard/shifts/{self.shift.id}/toggle-status/"
         self.client.post(url, {"action": "confirm"})
@@ -1160,3 +1169,48 @@ class TemplateCommentTests(TestCase):
             "multi-line {# #} comments leak into the rendered page — put them "
             "on one line or use {% comment %}:\n" + "\n".join(offenders),
         )
+class WeeklyPlannerDaysTests(TestCase):
+    """Planner columns match the combined schedule: prev Saturday + Mon–Sat, no Sunday."""
+
+    def setUp(self):
+        self.client = Client()
+        User.objects.create_user(username='admin', password='admin123')
+        self.client.login(username='admin', password='admin123')
+        self.loc = Location.objects.create(name="RRP", address="a", city="c", state="TX")
+
+    def test_days_start_prev_saturday_and_exclude_sunday(self):
+        monday = date(2026, 7, 20)  # a Monday
+        resp = self.client.get("/dashboard/planner/", {"location": self.loc.id, "date": monday.isoformat()})
+        self.assertEqual(resp.status_code, 200)
+        dates = [d["date"] for d in resp.context["days"]]
+        self.assertEqual(dates[0], date(2026, 7, 18))   # previous Saturday
+        self.assertEqual(dates[-1], date(2026, 7, 25))  # Saturday of this week
+        self.assertEqual(len(dates), 7)
+        self.assertNotIn(date(2026, 7, 19), dates)      # Sunday omitted
+        self.assertNotIn(date(2026, 7, 26), dates)      # next Sunday omitted
+
+
+class SidebarNavTests(TestCase):
+    """Sidebar renders only real links — no leaked template-comment text.
+
+    Django's {# #} comments are single-line only; a multi-line one leaks into the
+    page as literal text (invisible on the dark sidebar, showing as a big gap).
+    """
+
+    def setUp(self):
+        self.client = Client()
+        User.objects.create_user(username='admin', password='admin123')
+        self.client.login(username='admin', password='admin123')
+
+    def test_nav_has_no_stray_text_and_no_shifts_link(self):
+        import re
+        html = self.client.get("/dashboard/").content.decode()
+        nav = html[html.find("<nav"):html.find("</nav>")]
+        self.assertIn("Weekly Planner", nav)
+        self.assertIn("Combined Schedule", nav)
+        # Shifts was dropped from the nav
+        self.assertNotIn(">Shifts<", nav)
+        # Any text in the nav must sit inside a link, not float between them
+        between_links = re.sub(r"<a\b.*?</a>", "", nav, flags=re.S)
+        leftover = [s.strip() for s in re.split(r"<[^>]+>", between_links) if s.strip()]
+        self.assertEqual(leftover, [], f"stray text in sidebar: {leftover}")
