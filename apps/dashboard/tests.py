@@ -1165,3 +1165,29 @@ class WeeklyPlannerDaysTests(TestCase):
         self.assertEqual(len(dates), 7)
         self.assertNotIn(date(2026, 7, 19), dates)      # Sunday omitted
         self.assertNotIn(date(2026, 7, 26), dates)      # next Sunday omitted
+
+
+class SidebarNavTests(TestCase):
+    """Sidebar renders only real links — no leaked template-comment text.
+
+    Django's {# #} comments are single-line only; a multi-line one leaks into the
+    page as literal text (invisible on the dark sidebar, showing as a big gap).
+    """
+
+    def setUp(self):
+        self.client = Client()
+        User.objects.create_user(username='admin', password='admin123')
+        self.client.login(username='admin', password='admin123')
+
+    def test_nav_has_no_stray_text_and_no_shifts_link(self):
+        import re
+        html = self.client.get("/dashboard/").content.decode()
+        nav = html[html.find("<nav"):html.find("</nav>")]
+        self.assertIn("Weekly Planner", nav)
+        self.assertIn("Combined Schedule", nav)
+        # Shifts was dropped from the nav
+        self.assertNotIn(">Shifts<", nav)
+        # Any text in the nav must sit inside a link, not float between them
+        between_links = re.sub(r"<a\b.*?</a>", "", nav, flags=re.S)
+        leftover = [s.strip() for s in re.split(r"<[^>]+>", between_links) if s.strip()]
+        self.assertEqual(leftover, [], f"stray text in sidebar: {leftover}")
