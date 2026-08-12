@@ -18,9 +18,9 @@ class TaskModelTests(TestCase):
             due_date=timezone.localdate(),
         )
 
-    def test_defaults_are_open_one_off_and_proofless(self):
+    def test_defaults_are_open_and_one_off(self):
         self.assertEqual(self.task.status, Task.Status.OPEN)
-        self.assertEqual(self.task.proof, Task.Proof.NONE)
+        self.assertEqual(self.task.notes, "")
         self.assertEqual(self.task.recurrence, Task.Recurrence.ONCE)
         self.assertEqual(self.task.notify_time, time(8, 0))
         self.assertFalse(self.task.nag_until_done)
@@ -266,25 +266,20 @@ class TaskPageTests(TestCase):
         self.assertEqual(task.status, Task.Status.DONE)
         self.assertIsNotNone(task.completed_at)
 
-    def test_note_proof_rejects_an_empty_note(self):
-        task = self.make(proof=Task.Proof.NOTE)
-        r = self.client.post(task.link_path, {"action": "done", "proof_note": "   "})
-        task.refresh_from_db()
-        self.assertEqual(task.status, Task.Status.OPEN)
-        self.assertContains(r, "describe what you did")
-
-    def test_note_proof_accepts_a_filled_note(self):
-        task = self.make(proof=Task.Proof.NOTE)
-        self.client.post(task.link_path, {"action": "done", "proof_note": "All stocked"})
+    def test_done_stores_the_notes(self):
+        task = self.make()
+        self.client.post(task.link_path, {"action": "done", "notes": "All stocked"})
         task.refresh_from_db()
         self.assertEqual(task.status, Task.Status.DONE)
-        self.assertEqual(task.proof_note, "All stocked")
+        self.assertEqual(task.notes, "All stocked")
 
-    def test_photo_proof_rejects_a_missing_photo(self):
-        task = self.make(proof=Task.Proof.PHOTO)
-        self.client.post(task.link_path, {"action": "done"})
+    def test_notes_are_optional(self):
+        """Tapping Done with an empty note still completes the task."""
+        task = self.make()
+        self.client.post(task.link_path, {"action": "done", "notes": "   "})
         task.refresh_from_db()
-        self.assertEqual(task.status, Task.Status.OPEN)
+        self.assertEqual(task.status, Task.Status.DONE)
+        self.assertEqual(task.notes, "")
 
     def test_blocked_records_the_reason_and_alerts_admins(self):
         from unittest.mock import patch
@@ -372,7 +367,7 @@ class RunTasksRecurrenceTests(TestCase):
         head = Task.objects.create(
             title="Deep clean", employee=self.emp, due_date=self.yesterday,
             recurrence=Task.Recurrence.DAILY, notify_time=time(6, 0),
-            due_time=time(17, 0), nag_until_done=True, proof=Task.Proof.PHOTO,
+            due_time=time(17, 0), nag_until_done=True,
             description="Both treatment rooms",
         )
         self.run_at(self.today, 7)
@@ -380,7 +375,6 @@ class RunTasksRecurrenceTests(TestCase):
         self.assertEqual(occurrence.due_time, time(17, 0))
         self.assertEqual(occurrence.notify_time, time(6, 0))
         self.assertTrue(occurrence.nag_until_done)
-        self.assertEqual(occurrence.proof, Task.Proof.PHOTO)
         self.assertEqual(occurrence.description, "Both treatment rooms")
 
     def test_weekly_head_only_fires_on_its_weekday(self):

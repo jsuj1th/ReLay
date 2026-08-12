@@ -184,31 +184,30 @@ class TaskForm(forms.ModelForm):
         choices=DEADLINE_TIME_CHOICES, required=False,
         widget=forms.Select(attrs={"class": "form-control"}),
     )
-    notify_time = forms.ChoiceField(
-        choices=NOTIFY_TIME_CHOICES,
-        widget=forms.Select(attrs={"class": "form-control"}),
+    # Typed straight in (step=1800 nudges the browser's picker to half hours).
+    notify_time = forms.TimeField(
+        widget=forms.TimeInput(
+            attrs={"type": "time", "step": 1800, "class": "form-control"},
+            format="%H:%M",
+        ),
     )
 
     class Meta:
         model = Task
         fields = ("title", "description", "employee", "location", "due_date",
-                  "due_time", "notify_time", "nag_until_done", "proof", "recurrence")
+                  "due_time", "notify_time", "nag_until_done", "recurrence")
         widgets = {
             "title": forms.TextInput(attrs={"class": "form-control"}),
             "description": forms.Textarea(attrs={"class": "form-control", "rows": 3}),
             "employee": forms.Select(attrs={"class": "form-control"}),
             "location": forms.Select(attrs={"class": "form-control"}),
             "due_date": forms.DateInput(attrs={"type": "date", "class": "form-control"}),
-            "due_time": forms.TimeInput(attrs={"type": "time", "class": "form-control"}),
-            "notify_time": forms.TimeInput(attrs={"type": "time", "class": "form-control"}),
-            "proof": forms.Select(attrs={"class": "form-control"}),
             "recurrence": forms.Select(attrs={"class": "form-control"}),
         }
         help_texts = {
             "due_time": "Deadline time of day. Leave blank for end of day.",
             "notify_time": "Recurring tasks are created and texted at this time.",
             "nag_until_done": "Text every 24 hours after the deadline until it's done.",
-            "proof": "What the employee must submit when marking this done.",
             "recurrence": "Repeats are generated hourly by the run_tasks command.",
         }
 
@@ -222,26 +221,22 @@ class TaskForm(forms.ModelForm):
         self.fields["description"].required = False
         self.fields["due_time"].required = False
 
-        # Pre-select the saved time on edit: the choices are "HH:MM" strings but
-        # the instance holds time objects. An existing off-block time (from the
-        # old free-form input) is added as its own option so editing can't
-        # silently snap it to 6:00 AM.
-        for name in ("due_time", "notify_time"):
-            value = self.initial.get(name)
-            if hasattr(value, "strftime"):
-                key = value.strftime("%H:%M")
-                self.initial[name] = key
-                field = self.fields[name]
-                known = {v for _, group in field.choices if isinstance(group, (list, tuple))
-                         for v, _ in group}
-                if key not in known:
-                    field.choices = [(key, f"{key} (existing)")] + list(field.choices)
+        # due_time is a picker of "HH:MM" strings but the instance holds a time
+        # object, so format the initial value to match an option. An off-block
+        # time from older data is added as its own option rather than being
+        # silently snapped to 6:00 AM.
+        value = self.initial.get("due_time")
+        if hasattr(value, "strftime"):
+            key = value.strftime("%H:%M")
+            self.initial["due_time"] = key
+            field = self.fields["due_time"]
+            known = {v for _, group in field.choices if isinstance(group, (list, tuple))
+                     for v, _ in group}
+            if key not in known:
+                field.choices = [(key, f"{key} (existing)")] + list(field.choices)
 
     def clean_due_time(self):
         return _parse_block(self.cleaned_data.get("due_time"))
-
-    def clean_notify_time(self):
-        return _parse_block(self.cleaned_data.get("notify_time")) or time(8, 0)
 
 
 class TaskCreateForm(TaskForm):

@@ -51,11 +51,14 @@
     {% for task in tasks %}
       <tr>
         <td>
-          {# Click through for the full picture — recurrence, reminders, proof, photo. #}
+          {# Click through for the full picture — recurrence, reminders, notes. #}
           <a href="{% url 'dashboard:task_detail' task.pk %}"
              style="color:#8A3A2E;text-decoration:none;font-weight:600;">{{ task.title }}</a>
         </td>
-        <td>{{ task.employee.name }}</td>
+        <td>
+          <a href="{% url 'dashboard:employee_detail' task.employee.pk %}"
+             style="color:#8A3A2E;text-decoration:none;">{{ task.employee.name }}</a>
+        </td>
         <td>
           {{ task.due_date|date:"M j" }}{% if task.due_time %} {{ task.due_time|time:"g:i A" }}{% endif %}
           {% if task.is_overdue %}<span style="color:#C1440E;"> · overdue</span>{% endif %}

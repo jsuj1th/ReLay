@@ -76,7 +76,6 @@ class Command(BaseCommand):
                     "due_time": head.due_time,
                     "notify_time": head.notify_time,
                     "nag_until_done": head.nag_until_done,
-                    "proof": head.proof,
                 },
             )
             if was_created:

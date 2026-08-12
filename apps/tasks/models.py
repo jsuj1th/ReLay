@@ -24,11 +24,6 @@ class Task(models.Model):
     fields that occurrences do not.
     """
 
-    class Proof(models.TextChoices):
-        NONE = "NONE", "No proof"
-        NOTE = "NOTE", "Written note"
-        PHOTO = "PHOTO", "Photo"
-
     class Recurrence(models.TextChoices):
         ONCE = "", "One-off"
         DAILY = "DAILY", "Daily"
@@ -64,7 +59,6 @@ class Task(models.Model):
         default=False,
         help_text="Keep texting every 24 hours after the deadline until it's done.",
     )
-    proof = models.CharField(max_length=10, choices=Proof.choices, default=Proof.NONE)
     recurrence = models.CharField(
         max_length=10, choices=Recurrence.choices, default=Recurrence.ONCE, blank=True,
     )
@@ -82,8 +76,7 @@ class Task(models.Model):
     # first pending notification is told apart from the 24-hour nags. Only the
     # first one alerts the admins.
     pending_notified_at = models.DateTimeField(null=True, blank=True)
-    proof_note = models.TextField(blank=True)
-    proof_photo = models.ImageField(upload_to="task_proof/", null=True, blank=True)
+    notes = models.TextField(blank=True, help_text="What the employee wrote when marking this done.")
     blocked_reason = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

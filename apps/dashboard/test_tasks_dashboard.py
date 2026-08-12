@@ -27,7 +27,6 @@ class TaskDashboardTests(TestCase):
             "due_time": "",
             "notify_time": "08:00",
             "nag_until_done": "",
-            "proof": Task.Proof.NONE,
             "recurrence": "",
         }
         data.update(overrides)
@@ -55,9 +54,9 @@ class TaskDashboardTests(TestCase):
         self.assertNotContains(r, "Alpha task")
 
     def test_detail_shows_what_the_employee_submitted(self):
-        """The manager must be able to read the can't-do reason and the proof
-        note. The reason used to live only in a title= tooltip — invisible in
-        practice — and the proof note was rendered nowhere at all. Both now sit
+        """The manager must be able to read the can't-do reason and the
+        notes. The reason used to live only in a title= tooltip — invisible in
+        practice — and the notes were rendered nowhere at all. Both now sit
         on the task detail page, which the list links to.
         """
         blocked = Task.objects.create(
@@ -66,7 +65,7 @@ class TaskDashboardTests(TestCase):
         )
         done = Task.objects.create(
             title="Done one", employee=self.emp, due_date=timezone.localdate(),
-            status=Task.Status.DONE, proof_note="Restocked both shelves",
+            status=Task.Status.DONE, notes="Restocked both shelves",
         )
         # Readable in full on each task's own page…
         self.assertContains(self.client.get(f"/dashboard/tasks/{blocked.pk}/"),
@@ -88,11 +87,9 @@ class TaskDashboardTests(TestCase):
 
     def test_create_saves_the_task_and_texts_the_employee(self):
         with patch("apps.dashboard.views.notify_task_assigned") as notify:
-            r = self.client.post("/dashboard/tasks/new/",
-                                 self.form_data(proof=Task.Proof.NOTE))
+            r = self.client.post("/dashboard/tasks/new/", self.form_data())
         self.assertEqual(r.status_code, 302)
         task = Task.objects.get(title="Restock room 3")
-        self.assertEqual(task.proof, Task.Proof.NOTE)
         self.assertEqual(task.employee, self.emp)
         notify.assert_called_once_with(task)
 
@@ -136,7 +133,6 @@ class TaskDashboardTests(TestCase):
                 "due_time": "",
                 "notify_time": "08:00",
                 "nag_until_done": "",
-                "proof": Task.Proof.NONE,
                 "recurrence": "",
             })
         task.refresh_from_db()

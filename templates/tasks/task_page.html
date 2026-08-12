@@ -40,15 +40,10 @@
     {% if task.status == "OPEN" %}
       {% if error %}<div class="error">{{ error }}</div>{% endif %}
 
-      <form method="post" enctype="multipart/form-data">
+      <form method="post">
         {% csrf_token %}
-        {% if task.proof == "NOTE" %}
-          <span class="label">What did you do?</span>
-          <textarea name="proof_note" rows="3"></textarea>
-        {% elif task.proof == "PHOTO" %}
-          <span class="label">Attach a photo</span>
-          <input type="file" name="proof_photo" accept="image/*">
-        {% endif %}
+        <span class="label">Notes (optional)</span>
+        <textarea name="notes" rows="3" placeholder="Anything your manager should know"></textarea>
         <button class="primary" type="submit" name="action" value="done">Mark done</button>
       </form>
 
@@ -62,8 +57,7 @@
       <div class="outcome">
         {% if task.status == "DONE" %}
           <strong style="color:#5F7A52;">Done{% if task.completed_at %} · {{ task.completed_at|date:"M j, g:i a" }}{% endif %}</strong>
-          {% if task.proof_note %}<p class="desc">{{ task.proof_note }}</p>{% endif %}
-          {% if task.proof_photo %}<img src="{{ task.proof_photo.url }}" alt="" style="max-width:100%;margin-top:12px;">{% endif %}
+          {% if task.notes %}<p class="desc">{{ task.notes }}</p>{% endif %}
         {% else %}
           <strong style="color:#C1440E;">Reported as can't do</strong>
           <p class="desc">{{ task.blocked_reason }}</p>

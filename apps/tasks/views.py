@@ -26,20 +26,12 @@ def task_page(request, token):
     if request.method == "POST" and task.status == Task.Status.OPEN:
         action = request.POST.get("action")
         if action == "done":
-            note = (request.POST.get("proof_note") or "").strip()
-            photo = request.FILES.get("proof_photo")
-            if task.proof == Task.Proof.NOTE and not note:
-                error = "Please describe what you did."
-            elif task.proof == Task.Proof.PHOTO and not photo:
-                error = "Please attach a photo."
-            else:
-                task.status = Task.Status.DONE
-                task.completed_at = timezone.now()
-                task.proof_note = note
-                if photo:
-                    task.proof_photo = photo
-                task.save()
-                logger.info("Task done: id=%s employee=%s", task.pk, task.employee.name)
+            # Notes are optional — the tap on "Done" is the signal that matters.
+            task.status = Task.Status.DONE
+            task.completed_at = timezone.now()
+            task.notes = (request.POST.get("notes") or "").strip()
+            task.save()
+            logger.info("Task done: id=%s employee=%s", task.pk, task.employee.name)
         elif action == "blocked":
             reason = (request.POST.get("blocked_reason") or "").strip()
             if not reason:

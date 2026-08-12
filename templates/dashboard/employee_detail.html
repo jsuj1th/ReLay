@@ -233,8 +233,8 @@
         <tr>
           <td>
             {{ task.title }}
-            {% if task.blocked_reason or task.proof_note %}
-              <div style="color:#9A8D7E;font-size:13px;white-space:pre-wrap;">{{ task.blocked_reason }}{{ task.proof_note }}</div>
+            {% if task.blocked_reason or task.notes %}
+              <div style="color:#9A8D7E;font-size:13px;white-space:pre-wrap;">{{ task.blocked_reason }}{{ task.notes }}</div>
             {% endif %}
           </td>
           <td style="color:#9A8D7E;">{{ task.due_date|date:"M j" }}{% if task.due_time %} {{ task.due_time|time:"g:i A" }}{% endif %}</td>

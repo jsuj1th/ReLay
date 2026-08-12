@@ -35,7 +35,10 @@
 <div class="td-card">
   <div class="td-grid">
     <div class="td-label">Assigned to</div>
-    <div class="td-value">{{ task.employee.name }}{% if task.employee.get_employee_type_display %} · {{ task.employee.get_employee_type_display }}{% endif %}</div>
+    <div class="td-value">
+      <a href="{% url 'dashboard:employee_detail' task.employee.pk %}" style="color:#8A3A2E;font-weight:600;">{{ task.employee.name }}</a>
+      {% if task.employee.get_employee_type_display %} · {{ task.employee.get_employee_type_display }}{% endif %}
+    </div>
 
     <div class="td-label">Location</div>
     <div class="td-value">{{ task.location.name|default:"—" }}</div>
@@ -61,9 +64,6 @@
       {% if task.nag_until_done %} · re-texted every 24h until done{% endif %}
     </div>
 
-    <div class="td-label">Proof required</div>
-    <div class="td-value">{{ task.get_proof_display }}</div>
-
     {% if task.completed_at %}
     <div class="td-label">Completed</div>
     <div class="td-value">{{ task.completed_at|date:"M j, Y · g:i A" }}</div>
@@ -74,23 +74,15 @@
   </div>
 </div>
 
-{% if task.blocked_reason or task.proof_note or task.proof_photo %}
+{% if task.blocked_reason or task.notes %}
 <div class="td-card">
   <div class="td-label" style="margin-bottom:8px;">
-    {% if task.status == "BLOCKED" %}Reason given{% else %}Proof submitted{% endif %}
+    {% if task.status == "BLOCKED" %}Reason given{% else %}Notes{% endif %}
   </div>
   <div class="td-outcome {% if task.status == 'BLOCKED' %}blocked{% endif %}">
     {% if task.blocked_reason %}{{ task.blocked_reason }}{% endif %}
-    {% if task.proof_note %}{{ task.proof_note }}{% endif %}
+    {% if task.notes %}{{ task.notes }}{% endif %}
   </div>
-  {% if task.proof_photo %}
-  <div style="margin-top:12px;">
-    <a href="{{ task.proof_photo.url }}" target="_blank" rel="noopener">
-      <img src="{{ task.proof_photo.url }}" alt="Submitted proof"
-           style="max-width:320px;max-height:320px;border:1px solid #C4B7A6;">
-    </a>
-  </div>
-  {% endif %}
 </div>
 {% endif %}
 
