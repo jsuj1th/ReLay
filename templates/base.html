@@ -866,9 +866,8 @@
       <a class="nav-link {% if request.resolver_match.url_name == 'shifts' %}active{% endif %}" href="{% url 'dashboard:shifts' %}">
         <i class="bi bi-clock"></i>Shifts
       </a>
-      <a class="nav-link {% if 'task' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'dashboard:tasks' %}">
-        <i class="bi bi-check2-square"></i>Tasks
-      </a>
+      {# Tasks tab hidden while under test — reach it directly at /dashboard/tasks/. To restore, uncomment: #}
+      {# <a class="nav-link {% if 'task' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'dashboard:tasks' %}"><i class="bi bi-check2-square"></i>Tasks</a> #}
       <a class="nav-link {% if request.resolver_match.url_name == 'weekly_planner' %}active{% endif %}" href="{% url 'dashboard:weekly_planner' %}">
         <i class="bi bi-calendar2-week"></i>Weekly Planner
       </a>
