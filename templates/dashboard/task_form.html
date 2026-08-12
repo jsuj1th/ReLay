@@ -2,17 +2,168 @@
 {% block title %}{{ action }} Task — Relay{% endblock %}
 
 {% block content %}
+<style>
+  .tf-cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .tf-cols { grid-template-columns: minmax(0, 1fr); } }
+  .tf-card { background: #F1EADD; border: 1px solid #E4DACB; padding: 22px 24px; }
+  .tf-field { margin-bottom: 16px; }
+  .tf-field > label, .tf-legend {
+    display: block; margin-bottom: 6px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.08em; color: #9A8D7E;
+  }
+  .tf-field input[type="text"], .tf-field input[type="date"], .tf-field input[type="time"],
+  .tf-field select, .tf-field textarea {
+    width: 100%; box-sizing: border-box; padding: 8px 10px;
+    border: 1px solid #D6CBBA; border-radius: 0; background: #FBF9F4; color: #2B2521;
+    font-family: 'IBM Plex Sans', sans-serif; font-size: 14px;
+  }
+  .tf-field .helptext { display: block; margin-top: 4px; font-size: 12px; color: #9A8D7E; }
+  .tf-field ul.errorlist { margin: 4px 0 0; padding-left: 16px; color: #C1440E; font-size: 13px; }
+  .tf-inline { display: flex; align-items: center; gap: 8px; }
+  .tf-inline label { margin: 0; font-family: 'IBM Plex Sans', sans-serif; font-size: 14px;
+                     text-transform: none; letter-spacing: 0; color: #2B2521; }
+  .tf-row { display: flex; gap: 12px; }
+  .tf-row > * { flex: 1; min-width: 0; }
+
+  /* ── Assign-to panel ── */
+  .tf-pick { position: sticky; top: 16px; }
+  .tf-search { width: 100%; box-sizing: border-box; padding: 8px 10px; margin-bottom: 8px;
+               border: 1px solid #D6CBBA; background: #FBF9F4; color: #2B2521;
+               font-family: 'IBM Plex Sans', sans-serif; font-size: 14px; }
+  .tf-tools { display: flex; justify-content: space-between; align-items: center;
+              margin-bottom: 8px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; }
+  .tf-tools button { border: none; background: none; padding: 0; cursor: pointer;
+                     color: #8A3A2E; font: inherit; text-decoration: underline; }
+  .tf-count { color: #6B5F54; }
+  .tf-list { max-height: 340px; overflow-y: auto; border: 1px solid #E4DACB; background: #FBF9F4; }
+  .tf-list ul { list-style: none; margin: 0; padding: 0; }
+  .tf-list li { border-bottom: 1px solid #F1EADD; }
+  .tf-list li:last-child { border-bottom: none; }
+  .tf-list label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer;
+                   padding: 8px 10px; margin: 0; font-family: 'IBM Plex Sans', sans-serif;
+                   font-size: 14px; color: #2B2521; }
+  .tf-list label:hover { background: #F6F1E8; }
+  .tf-list input { margin-top: 3px; flex-shrink: 0; }
+  .tf-list li.is-checked > label { background: #EAF2E6; }
+  .tf-empty { padding: 14px 10px; color: #9A8D7E; font-size: 13px; }
+</style>
+
 <div class="mb-4">
   <h2 class="page-title">{{ action }} task</h2>
   <div class="section-label" style="margin-top:4px">each person gets a text with a link to mark it done</div>
 </div>
 
-<div style="background:#F1EADD;border:1px solid #E4DACB;padding:24px;max-width:640px;">
-  <form method="post">
-    {% csrf_token %}
-    {{ form.as_p }}
-    <button type="submit" class="relay-btn">{{ action }} task</button>
-    <a href="{% url 'dashboard:tasks' %}" style="margin-left:12px;color:#8A3A2E;">Cancel</a>
-  </form>
-</div>
+<form method="post">
+  {% csrf_token %}
+  {% if form.non_field_errors %}
+    <div style="background:#FCEEE9;border:1px solid #C1440E;color:#C1440E;padding:10px 14px;margin-bottom:16px;">
+      {{ form.non_field_errors }}
+    </div>
+  {% endif %}
+
+  <div class="tf-cols">
+    <!-- Task details -->
+    <div class="tf-card">
+      {% for field in form %}
+        {% if field.name != "employees" and field.name != "employee" %}
+          <div class="tf-field {% if field.field.widget.input_type == 'checkbox' %}tf-inline{% endif %}">
+            {% if field.field.widget.input_type == 'checkbox' %}
+              {{ field }}<label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {% else %}
+              <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+            {% endif %}
+            {% if field.help_text %}<span class="helptext">{{ field.help_text }}</span>{% endif %}
+            {{ field.errors }}
+          </div>
+        {% endif %}
+      {% endfor %}
+
+      <div style="border-top:1px solid #E4DACB;margin:20px 0 16px;"></div>
+      <button type="submit" class="relay-btn relay-btn-primary">{{ action }} task</button>
+      <a href="{% url 'dashboard:tasks' %}" class="relay-btn" style="margin-left:8px;">Cancel</a>
+    </div>
+
+    <!-- Assign to: searchable roster -->
+    {% with picker=form.picker %}
+    <div class="tf-card tf-pick">
+      <span class="tf-legend">Assign to</span>
+      <input type="search" class="tf-search" id="tf-search" autocomplete="off"
+             placeholder="Search name, role or location…" aria-controls="tf-list">
+      <div class="tf-tools">
+        <span class="tf-count" id="tf-count"></span>
+        <span>
+          {% if form.employees %}<button type="button" id="tf-all">Select all</button> · {% endif %}
+          <button type="button" id="tf-none">Clear</button>
+        </span>
+      </div>
+
+      <div class="tf-list" id="tf-list">
+        <ul>
+          {% for choice in picker %}
+            <li data-search="{{ choice.choice_label|lower }}">
+              <label>{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>
+            </li>
+          {% empty %}
+            <div class="tf-empty">No active employees.</div>
+          {% endfor %}
+        </ul>
+        <div class="tf-empty" id="tf-nomatch" hidden>No one matches that search.</div>
+      </div>
+
+      {% if picker.help_text %}<span class="helptext" style="margin-top:8px;">{{ picker.help_text }}</span>{% endif %}
+      {{ picker.errors }}
+    </div>
+    {% endwith %}
+  </div>
+</form>
+
+<script>
+(function () {
+  var list = document.getElementById('tf-list');
+  if (!list) return;
+  var rows = Array.prototype.slice.call(list.querySelectorAll('li'));
+  var search = document.getElementById('tf-search');
+  var count = document.getElementById('tf-count');
+  var nomatch = document.getElementById('tf-nomatch');
+
+  function inputs(onlyVisible) {
+    return rows.filter(function (r) { return !onlyVisible || !r.hidden; })
+               .map(function (r) { return r.querySelector('input'); });
+  }
+
+  function refresh() {
+    var checked = inputs(false).filter(function (i) { return i.checked; }).length;
+    count.textContent = checked ? checked + ' selected' : 'none selected';
+    rows.forEach(function (r) {
+      r.classList.toggle('is-checked', r.querySelector('input').checked);
+    });
+  }
+
+  search.addEventListener('input', function () {
+    var q = search.value.trim().toLowerCase();
+    var shown = 0;
+    rows.forEach(function (r) {
+      var hit = !q || r.dataset.search.indexOf(q) !== -1;
+      r.hidden = !hit;
+      if (hit) shown++;
+    });
+    nomatch.hidden = shown !== 0;
+  });
+
+  list.addEventListener('change', refresh);
+  var all = document.getElementById('tf-all');
+  if (all) all.addEventListener('click', function () {
+    inputs(true).forEach(function (i) { i.checked = true; });  // visible rows only
+    refresh();
+  });
+  document.getElementById('tf-none').addEventListener('click', function () {
+    inputs(false).forEach(function (i) { i.checked = false; });
+    refresh();
+  });
+
+  refresh();
+})();
+</script>
 {% endblock %}

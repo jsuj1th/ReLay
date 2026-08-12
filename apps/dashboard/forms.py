@@ -46,6 +46,43 @@ def _parse_block(value):
     return datetime.strptime(value, "%H:%M").time() if value else None
 
 
+def _active_roster():
+    """Active staff for the pickers. Prefetched: the label reads location_display,
+    which walks employee_locations."""
+    return (
+        Employee.objects.filter(is_active=True)
+        .select_related("location")
+        .prefetch_related("employee_locations__location")
+        .order_by("employee_type", "name")
+    )
+
+
+def _employee_label(emp):
+    """Name · role · location — the extra bits are what makes the picker's
+    search box worth having."""
+    parts = [emp.name, emp.get_employee_type_display()]
+    where = emp.location_display
+    if where and where != "Shared":
+        parts.append(where)
+    return " · ".join(parts)
+
+
+class EmployeePickField(forms.ModelMultipleChoiceField):
+    """Checkbox list (rendered as a searchable panel) instead of a
+    multi-select, which needs ctrl-click and hides most of the roster."""
+    widget = forms.CheckboxSelectMultiple
+
+    def label_from_instance(self, obj):
+        return _employee_label(obj)
+
+
+class SingleEmployeePickField(forms.ModelChoiceField):
+    widget = forms.RadioSelect
+
+    def label_from_instance(self, obj):
+        return _employee_label(obj)
+
+
 class LeaveForm(forms.ModelForm):
     """Form for editing leave records in admin dashboard."""
 
@@ -178,6 +215,8 @@ class TaskForm(forms.ModelForm):
     """Edit a single assigned task. Proof, deadline and recurrence are the
     manager's call."""
 
+    employee = SingleEmployeePickField(queryset=Employee.objects.none())
+
     # Half-hour blocks instead of a free-form time input: fewer keystrokes and
     # no odd deadlines like 14:17.
     due_time = forms.ChoiceField(
@@ -214,9 +253,7 @@ class TaskForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if "employee" in self.fields:
-            self.fields["employee"].queryset = Employee.objects.filter(
-                is_active=True
-            ).order_by("name")
+            self.fields["employee"].queryset = _active_roster()
         self.fields["location"].required = False
         self.fields["description"].required = False
         self.fields["due_time"].required = False
@@ -234,6 +271,12 @@ class TaskForm(forms.ModelForm):
                      for v, _ in group}
             if key not in known:
                 field.choices = [(key, f"{key} (existing)")] + list(field.choices)
+
+    @property
+    def picker(self):
+        """The roster field for the template's assign-to panel: many on the
+        assign form, one on the edit form."""
+        return self["employees"] if "employees" in self.fields else self["employee"]
 
     def clean_due_time(self):
         return _parse_block(self.cleaned_data.get("due_time"))
@@ -256,10 +299,9 @@ class TaskCreateForm(TaskForm):
     """Assignment form: the same task can be handed to several people at once,
     producing one independent task each."""
 
-    employees = forms.ModelMultipleChoiceField(
+    employees = EmployeePickField(
         queryset=Employee.objects.none(),
-        widget=forms.SelectMultiple(attrs={"class": "form-control", "size": 8}),
-        help_text="Pick one or more. Each person gets their own copy of this task.",
+        help_text="Each person gets their own copy of this task.",
     )
 
     class Meta(TaskForm.Meta):
@@ -267,6 +309,7 @@ class TaskCreateForm(TaskForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["employees"].queryset = Employee.objects.filter(
-            is_active=True
-        ).order_by("name")
+        # `employee` is declared on TaskForm, and declared fields ignore
+        # Meta.fields — drop it so this form only asks for `employees`.
+        self.fields.pop("employee", None)
+        self.fields["employees"].queryset = _active_roster()
