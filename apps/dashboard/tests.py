@@ -1135,3 +1135,28 @@ class CombinedScheduleTests(TestCase):
         self.client.post(url, {"action": "confirm"})  # toggles back off
         self.shift.refresh_from_db()
         self.assertFalse(self.shift.confirmed)
+
+
+class TemplateCommentTests(TestCase):
+    """Django's {# #} comment is single-line only. A comment spanning lines is
+    not treated as a comment — it renders as literal text on the page (twice
+    now: the sidebar gap, then the task form). Catch it in every template.
+    """
+
+    def test_no_multiline_hash_comments(self):
+        from pathlib import Path
+        from django.conf import settings
+
+        offenders = []
+        for root in [Path(settings.BASE_DIR) / "templates"] + [
+            Path(d) for d in settings.TEMPLATES[0].get("DIRS", [])
+        ]:
+            for path in Path(root).rglob("*.html"):
+                for lineno, line in enumerate(path.read_text().splitlines(), 1):
+                    if "{#" in line and "#}" not in line:
+                        offenders.append(f"{path.name}:{lineno}: {line.strip()[:60]}")
+        self.assertEqual(
+            offenders, [],
+            "multi-line {# #} comments leak into the rendered page — put them "
+            "on one line or use {% comment %}:\n" + "\n".join(offenders),
+        )

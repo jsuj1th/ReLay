@@ -102,8 +102,7 @@
       <div class="tf-list" id="tf-list">
         <ul>
           {% for choice in picker %}
-            {# data-search on the input carries role/location so they stay
-               findable even though the row shows just the name. #}
+            {# data-search on the input keeps role/location findable. #}
             <li>
               <label>{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>
             </li>
