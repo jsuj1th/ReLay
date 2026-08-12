@@ -174,3 +174,43 @@ class TaskDashboardTests(TestCase):
                                  self.form_data(notify_time=value))
             task = Task.objects.get(title="Restock room 3")
             self.assertEqual(task.notify_time, expected)
+
+    def test_location_follows_the_employee(self):
+        """No location field on the form — each task lands where its person works,
+        so a batch spanning sites records the right one per copy."""
+        from apps.locations.models import Location
+        rrp = Location.objects.create(name="RRP", address="a", city="c", state="TX")
+        pcrr = Location.objects.create(name="PCRR", address="b", city="c", state="TX")
+        self.emp.location = rrp
+        self.emp.save()
+        other = Employee.objects.create(
+            name="Shelby", phone="+15550009999",
+            employee_type=Employee.Type.PROVIDER, location=pcrr,
+        )
+        with patch("apps.dashboard.views.notify_task_assigned"):
+            self.client.post("/dashboard/tasks/new/",
+                             self.form_data(employees=[self.emp.id, other.id]))
+        by_name = {t.employee.name: t.location for t in Task.objects.all()}
+        self.assertEqual(by_name["Ada"], rrp)
+        self.assertEqual(by_name["Shelby"], pcrr)
+
+    def test_multi_site_employee_must_be_given_a_location(self):
+        from apps.locations.models import EmployeeLocation, Location
+        rrp = Location.objects.create(name="RRP", address="a", city="c", state="TX")
+        pcrr = Location.objects.create(name="PCRR", address="b", city="c", state="TX")
+        roamer = Employee.objects.create(
+            name="Woody", phone="+15550008888", employee_type=Employee.Type.FRONT_DESK,
+        )
+        EmployeeLocation.objects.create(employee=roamer, location=rrp, is_primary=True)
+        EmployeeLocation.objects.create(employee=roamer, location=pcrr)
+
+        with patch("apps.dashboard.views.notify_task_assigned"):
+            r = self.client.post("/dashboard/tasks/new/",
+                                 self.form_data(employees=[roamer.id]))
+        self.assertEqual(Task.objects.count(), 0)
+        self.assertContains(r, "works at more than one location")
+
+        with patch("apps.dashboard.views.notify_task_assigned"):
+            self.client.post("/dashboard/tasks/new/", self.form_data(
+                employees=[roamer.id], **{f"location_for_{roamer.id}": pcrr.id}))
+        self.assertEqual(Task.objects.get().location, pcrr)

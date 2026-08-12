@@ -1369,6 +1369,33 @@ def task_list(request):
     })
 
 
+def _task_roster(form, current_employee_id=None):
+    """Rows for the assign-to panel. Multi-site staff carry their location
+    options so the manager is only asked when there's a genuine choice."""
+    from apps.dashboard.forms import _active_roster, _search_text
+
+    picked = set()
+    if form.is_bound:
+        data = form.data
+        picked = set(data.getlist("employees")) if hasattr(data, "getlist") else set()
+        if data.get("employee"):
+            picked.add(data["employee"])
+    elif current_employee_id:
+        picked.add(str(current_employee_id))
+
+    rows = []
+    for emp in _active_roster():
+        sites = emp.all_locations
+        rows.append({
+            "emp": emp,
+            "sites": sites if len(sites) > 1 else [],   # only ask when ambiguous
+            "checked": str(emp.pk) in picked,
+            "chosen_site": form.data.get(f"location_for_{emp.pk}", "") if form.is_bound else "",
+            "search": _search_text(emp),
+        })
+    return rows
+
+
 @login_required
 def task_detail(request, pk):
     """Everything about one task — keeps the list itself scannable."""
@@ -1389,13 +1416,20 @@ def task_create(request):
         fields = dict(form.cleaned_data)
         employees = fields.pop("employees")
         for employee in employees:
-            task = Task.objects.create(employee=employee, **fields)
+            # Location follows the person, so a batch across sites stays correct.
+            task = Task.objects.create(
+                employee=employee,
+                location=form.location_for.get(employee.pk),
+                **fields,
+            )
             logger.info("Task created: id=%s employee=%s", task.pk, employee.name)
             notify_task_assigned(task)
         names = ", ".join(e.name for e in employees)
         messages.success(request, f"Task assigned to {names}. SMS queued.")
         return redirect("dashboard:tasks")
-    return render(request, "dashboard/task_form.html", {"form": form, "action": "Assign"})
+    return render(request, "dashboard/task_form.html", {
+        "form": form, "action": "Assign", "roster": _task_roster(form), "multi": True,
+    })
 
 
 @login_required
@@ -1407,8 +1441,10 @@ def task_edit(request, pk):
         logger.info("Task updated: id=%s", task.pk)
         messages.success(request, "Task updated. No SMS sent — assigning is what notifies.")
         return redirect("dashboard:tasks")
-    return render(request, "dashboard/task_form.html",
-                  {"form": form, "task": task, "action": "Edit"})
+    return render(request, "dashboard/task_form.html", {
+        "form": form, "task": task, "action": "Edit",
+        "roster": _task_roster(form, task.employee_id), "multi": False,
+    })
 
 
 @login_required

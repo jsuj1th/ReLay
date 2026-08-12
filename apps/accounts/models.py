@@ -54,6 +54,18 @@ class Employee(models.Model):
         return self.employee_type in (self.Type.FRONT_DESK, self.Type.MANAGEMENT)
 
     @property
+    def all_locations(self):
+        """Every site this person works at: their home location first, then any
+        extra linked ones. Drives where their tasks land."""
+        out = []
+        if self.location_id:
+            out.append(self.location)
+        for link in self.employee_locations.all():
+            if link.location_id != self.location_id:
+                out.append(link.location)
+        return out
+
+    @property
     def location_display(self):
         """Location name(s) for display: home location first (providers/MAs),
         then any additional linked sites; "Shared" only if none assigned."""

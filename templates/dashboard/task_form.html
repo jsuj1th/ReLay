@@ -46,6 +46,11 @@
   .tf-list label:hover { background: #F6F1E8; }
   .tf-list input { margin-top: 3px; flex-shrink: 0; }
   .tf-list li.is-checked > label { background: #EAF2E6; }
+  /* Location question only appears once that person is actually picked. */
+  .tf-site { display: none; margin: 0 10px 8px 30px; width: calc(100% - 40px);
+             padding: 4px 6px; border: 1px solid #C4B7A6; background: #fff;
+             font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; }
+  .tf-list li.is-checked .tf-site { display: block; }
   .tf-empty { padding: 14px 10px; color: #9A8D7E; font-size: 13px; }
 </style>
 
@@ -101,10 +106,25 @@
 
       <div class="tf-list" id="tf-list">
         <ul>
-          {% for choice in picker %}
-            {# data-search on the input keeps role/location findable. #}
-            <li>
-              <label>{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>
+          {% for row in roster %}
+            {# data-search keeps role/location findable though only the name shows. #}
+            <li{% if row.checked %} class="is-checked"{% endif %}>
+              <label>
+                <input type="{% if multi %}checkbox{% else %}radio{% endif %}"
+                       name="{% if multi %}employees{% else %}employee{% endif %}"
+                       value="{{ row.emp.pk }}" data-search="{{ row.search }}"
+                       {% if row.checked %}checked{% endif %}>
+                <span>{{ row.emp.name }}</span>
+              </label>
+              {% if row.sites %}
+                {# Only asked for people who work at more than one site. #}
+                <select name="location_for_{{ row.emp.pk }}" class="tf-site">
+                  <option value="">Which location?</option>
+                  {% for site in row.sites %}
+                    <option value="{{ site.pk }}" {% if row.chosen_site == site.pk|stringformat:"s" %}selected{% endif %}>{{ site.name }}</option>
+                  {% endfor %}
+                </select>
+              {% endif %}
             </li>
           {% empty %}
             <div class="tf-empty">No active employees.</div>

@@ -67,6 +67,21 @@ def _search_text(emp):
     return " ".join(parts).lower()
 
 
+def resolve_task_location(emp, raw_choice):
+    """Where this person's task happens. One site → use it, no asking. Several →
+    the form must have sent location_for_<pk>. Returns (location, error_or_None).
+    """
+    sites = emp.all_locations
+    if not sites:
+        return None, None
+    if len(sites) == 1:
+        return sites[0], None
+    match = next((s for s in sites if str(s.pk) == str(raw_choice or "")), None)
+    if match is None:
+        return None, f"{emp.name} works at more than one location — pick one."
+    return match, None
+
+
 class _SearchableChoices:
     """Hangs each employee's searchable text on their input as data-search."""
 
@@ -252,13 +267,13 @@ class TaskForm(forms.ModelForm):
 
     class Meta:
         model = Task
-        fields = ("title", "description", "employee", "location", "due_date",
+        # No location field: a task happens where its employee works, so it is
+        # resolved from the chosen employee (see resolve_task_location).
+        fields = ("title", "description", "employee", "due_date",
                   "due_time", "notify_time", "nag_until_done", "recurrence")
         widgets = {
             "title": forms.TextInput(attrs={"class": "form-control"}),
             "description": forms.Textarea(attrs={"class": "form-control", "rows": 3}),
-            "employee": forms.Select(attrs={"class": "form-control"}),
-            "location": forms.Select(attrs={"class": "form-control"}),
             "due_date": forms.DateInput(attrs={"type": "date", "class": "form-control"}),
             "recurrence": forms.Select(attrs={"class": "form-control"}),
         }
@@ -273,7 +288,6 @@ class TaskForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if "employee" in self.fields:
             self.fields["employee"].queryset = _active_roster()
-        self.fields["location"].required = False
         self.fields["description"].required = False
         self.fields["due_time"].required = False
 
@@ -313,6 +327,19 @@ class TaskForm(forms.ModelForm):
             )
         return value.replace(second=0, microsecond=0)
 
+    def clean(self):
+        """Editing one task: its location follows the assignee."""
+        cleaned = super().clean()
+        emp = cleaned.get("employee")
+        if emp:
+            location, error = resolve_task_location(
+                emp, self.data.get(f"location_for_{emp.pk}")
+            )
+            if error:
+                raise forms.ValidationError(error)
+            self.instance.location = location
+        return cleaned
+
 
 class TaskCreateForm(TaskForm):
     """Assignment form: the same task can be handed to several people at once,
@@ -332,3 +359,21 @@ class TaskCreateForm(TaskForm):
         # Meta.fields — drop it so this form only asks for `employees`.
         self.fields.pop("employee", None)
         self.fields["employees"].queryset = _active_roster()
+        self.location_for = {}
+
+    def clean(self):
+        """One location per person: each copy of the task lands where that
+        employee works, so a batch spanning sites still records the right one."""
+        cleaned = forms.ModelForm.clean(self)  # skip TaskForm's single-employee rule
+        errors, self.location_for = [], {}
+        for emp in cleaned.get("employees") or []:
+            location, error = resolve_task_location(
+                emp, self.data.get(f"location_for_{emp.pk}")
+            )
+            if error:
+                errors.append(error)
+            else:
+                self.location_for[emp.pk] = location
+        if errors:
+            raise forms.ValidationError(errors)
+        return cleaned
