@@ -57,30 +57,49 @@ def _active_roster():
     )
 
 
-def _employee_label(emp):
-    """Name · role · location — the extra bits are what makes the picker's
-    search box worth having."""
+def _search_text(emp):
+    """Role and location stay searchable without cluttering the list, which
+    shows the name alone."""
     parts = [emp.name, emp.get_employee_type_display()]
     where = emp.location_display
     if where and where != "Shared":
         parts.append(where)
-    return " · ".join(parts)
+    return " ".join(parts).lower()
+
+
+class _SearchableChoices:
+    """Hangs each employee's searchable text on their input as data-search."""
+
+    def create_option(self, name, value, label, selected, index, **kwargs):
+        option = super().create_option(name, value, label, selected, index, **kwargs)
+        emp = getattr(value, "instance", None)
+        if emp is not None:
+            option["attrs"]["data-search"] = _search_text(emp)
+        return option
+
+
+class EmployeeCheckboxes(_SearchableChoices, forms.CheckboxSelectMultiple):
+    pass
+
+
+class EmployeeRadios(_SearchableChoices, forms.RadioSelect):
+    pass
 
 
 class EmployeePickField(forms.ModelMultipleChoiceField):
     """Checkbox list (rendered as a searchable panel) instead of a
     multi-select, which needs ctrl-click and hides most of the roster."""
-    widget = forms.CheckboxSelectMultiple
+    widget = EmployeeCheckboxes
 
     def label_from_instance(self, obj):
-        return _employee_label(obj)
+        return obj.name
 
 
 class SingleEmployeePickField(forms.ModelChoiceField):
-    widget = forms.RadioSelect
+    widget = EmployeeRadios
 
     def label_from_instance(self, obj):
-        return _employee_label(obj)
+        return obj.name
 
 
 class LeaveForm(forms.ModelForm):

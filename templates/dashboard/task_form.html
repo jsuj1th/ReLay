@@ -102,7 +102,9 @@
       <div class="tf-list" id="tf-list">
         <ul>
           {% for choice in picker %}
-            <li data-search="{{ choice.choice_label|lower }}">
+            {# data-search on the input carries role/location so they stay
+               findable even though the row shows just the name. #}
+            <li>
               <label>{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>
             </li>
           {% empty %}
@@ -141,11 +143,16 @@
     });
   }
 
+  function haystack(row) {
+    var input = row.querySelector('input');
+    return (input && input.dataset.search) || row.textContent.toLowerCase();
+  }
+
   search.addEventListener('input', function () {
     var q = search.value.trim().toLowerCase();
     var shown = 0;
     rows.forEach(function (r) {
-      var hit = !q || r.dataset.search.indexOf(q) !== -1;
+      var hit = !q || haystack(r).indexOf(q) !== -1;
       r.hidden = !hit;
       if (hit) shown++;
     });
