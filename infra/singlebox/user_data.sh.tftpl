@@ -72,3 +72,10 @@ cat > /etc/cron.d/relay-sms <<'CRON'
 */10 * * * * root cd /opt/relay && /usr/bin/docker compose exec -T web python manage.py send_pending_sms >> /var/log/relay-sms.log 2>&1
 CRON
 chmod 644 /etc/cron.d/relay-sms
+
+# Hourly task tick: generate recurring occurrences and chase overdue work.
+# Safe to re-run — occurrences are unique per (series, due_date).
+cat > /etc/cron.d/relay-tasks <<'CRON'
+0 * * * * root cd /opt/relay && /usr/bin/docker compose exec -T web python manage.py run_tasks >> /var/log/relay-tasks.log 2>&1
+CRON
+chmod 644 /etc/cron.d/relay-tasks
