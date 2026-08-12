@@ -54,6 +54,33 @@ class TaskDashboardTests(TestCase):
         self.assertContains(r, "Beta task")
         self.assertNotContains(r, "Alpha task")
 
+    def test_list_shows_what_the_employee_submitted(self):
+        """The manager must be able to read the can't-do reason and the proof
+        note. The reason used to live only in a title= tooltip — invisible in
+        practice — and the proof note was rendered nowhere at all.
+        """
+        Task.objects.create(
+            title="Blocked one", employee=self.emp, due_date=timezone.localdate(),
+            status=Task.Status.BLOCKED, blocked_reason="Supply closet is locked",
+        )
+        Task.objects.create(
+            title="Done one", employee=self.emp, due_date=timezone.localdate(),
+            status=Task.Status.DONE, proof_note="Restocked both shelves",
+        )
+        r = self.client.get("/dashboard/tasks/")
+        self.assertContains(r, "Supply closet is locked")
+        self.assertContains(r, "Restocked both shelves")
+        # visible outcome block, not a hover-only attribute
+        self.assertContains(r, "task-outcome", count=2)
+
+    def test_employee_detail_shows_the_cant_do_reason(self):
+        Task.objects.create(
+            title="Blocked one", employee=self.emp, due_date=timezone.localdate(),
+            status=Task.Status.BLOCKED, blocked_reason="Supply closet is locked",
+        )
+        r = self.client.get(f"/dashboard/employees/{self.emp.pk}/")
+        self.assertContains(r, "Supply closet is locked")
+
     def test_create_saves_the_task_and_texts_the_employee(self):
         with patch("apps.dashboard.views.notify_task_assigned") as notify:
             r = self.client.post("/dashboard/tasks/new/",

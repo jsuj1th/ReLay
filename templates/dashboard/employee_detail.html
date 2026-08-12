@@ -231,7 +231,12 @@
     <tbody>
       {% for task in tasks %}
         <tr>
-          <td>{{ task.title }}</td>
+          <td>
+            {{ task.title }}
+            {% if task.blocked_reason or task.proof_note %}
+              <div style="color:#9A8D7E;font-size:13px;white-space:pre-wrap;">{{ task.blocked_reason }}{{ task.proof_note }}</div>
+            {% endif %}
+          </td>
           <td style="color:#9A8D7E;">{{ task.due_date|date:"M j" }}{% if task.due_time %} {{ task.due_time|time:"g:i A" }}{% endif %}</td>
           <td style="text-align:right;">
             {% if task.status == "DONE" %}<span style="color:#5F7A52;">Done</span>
