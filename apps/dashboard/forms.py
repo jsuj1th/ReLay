@@ -206,7 +206,7 @@ class TaskForm(forms.ModelForm):
         }
         help_texts = {
             "due_time": "Deadline time of day. Leave blank for end of day.",
-            "notify_time": "Recurring tasks are created and texted at this time.",
+            "notify_time": "Recurring tasks are created and texted at this time. Half hours only (:00 or :30).",
             "nag_until_done": "Text every 24 hours after the deadline until it's done.",
             "recurrence": "Repeats are generated hourly by the run_tasks command.",
         }
@@ -237,6 +237,19 @@ class TaskForm(forms.ModelForm):
 
     def clean_due_time(self):
         return _parse_block(self.cleaned_data.get("due_time"))
+
+    def clean_notify_time(self):
+        """Half hours only. The widget's step=1800 is a browser hint, not a rule,
+        so reject odd minutes here rather than silently rounding the manager's
+        input to something they didn't pick."""
+        value = self.cleaned_data.get("notify_time")
+        if value is None:
+            return value
+        if value.minute not in (0, 30):
+            raise forms.ValidationError(
+                "Use half hours — minutes must be 00 or 30 (e.g. 8:00 or 8:30)."
+            )
+        return value.replace(second=0, microsecond=0)
 
 
 class TaskCreateForm(TaskForm):

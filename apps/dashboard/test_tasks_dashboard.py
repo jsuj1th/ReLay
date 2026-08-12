@@ -156,3 +156,21 @@ class TaskDashboardTests(TestCase):
         r = self.client.get(f"/dashboard/employees/{self.emp.pk}/")
         self.assertContains(r, "Ada task")
         self.assertNotContains(r, "Grace task")
+
+    def test_notify_time_must_be_on_a_half_hour(self):
+        """step=1800 is only a browser hint — the server rejects odd minutes."""
+        with patch("apps.dashboard.views.notify_task_assigned"):
+            r = self.client.post("/dashboard/tasks/new/",
+                                 self.form_data(notify_time="08:17"))
+        self.assertEqual(r.status_code, 200)          # re-rendered with the error
+        self.assertContains(r, "minutes must be 00 or 30")
+        self.assertFalse(Task.objects.filter(title="Restock room 3").exists())
+
+    def test_notify_time_accepts_half_hours(self):
+        for value, expected in (("08:00", time(8, 0)), ("08:30", time(8, 30))):
+            Task.objects.all().delete()
+            with patch("apps.dashboard.views.notify_task_assigned"):
+                self.client.post("/dashboard/tasks/new/",
+                                 self.form_data(notify_time=value))
+            task = Task.objects.get(title="Restock room 3")
+            self.assertEqual(task.notify_time, expected)
