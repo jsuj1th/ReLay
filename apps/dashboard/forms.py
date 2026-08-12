@@ -15,6 +15,37 @@ for hour in range(7, 19):  # 7am to 6pm (18:00)
         TIME_CHOICES.append((time_str, time_str))
 
 
+def _blocks(first_hour, last_hour):
+    """30-minute blocks from first_hour to last_hour inclusive, as
+    (value "HH:MM", label "9:30 AM"). Labels built by hand — %-I isn't portable."""
+    out = []
+    for hour in range(first_hour, last_hour + 1):
+        for minute in (0, 30):
+            if hour == last_hour and minute:
+                break  # stop on the hour
+            out.append((
+                f"{hour:02d}:{minute:02d}",
+                f"{hour % 12 or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}",
+            ))
+    return out
+
+
+# Deadline picker: half-hour blocks grouped by part of day so the list is quick
+# to scan, and typing jumps to a match (native <select> behaviour).
+TASK_TIME_GROUPS = [
+    ("Morning", _blocks(6, 11)),
+    ("Afternoon", _blocks(12, 17)),
+    ("Evening", _blocks(18, 22)),
+]
+DEADLINE_TIME_CHOICES = [("", "End of day (11:59 PM)")] + TASK_TIME_GROUPS
+NOTIFY_TIME_CHOICES = list(TASK_TIME_GROUPS)
+
+
+def _parse_block(value):
+    """"HH:MM" -> time, blank -> None."""
+    return datetime.strptime(value, "%H:%M").time() if value else None
+
+
 class LeaveForm(forms.ModelForm):
     """Form for editing leave records in admin dashboard."""
 
@@ -147,6 +178,17 @@ class TaskForm(forms.ModelForm):
     """Edit a single assigned task. Proof, deadline and recurrence are the
     manager's call."""
 
+    # Half-hour blocks instead of a free-form time input: fewer keystrokes and
+    # no odd deadlines like 14:17.
+    due_time = forms.ChoiceField(
+        choices=DEADLINE_TIME_CHOICES, required=False,
+        widget=forms.Select(attrs={"class": "form-control"}),
+    )
+    notify_time = forms.ChoiceField(
+        choices=NOTIFY_TIME_CHOICES,
+        widget=forms.Select(attrs={"class": "form-control"}),
+    )
+
     class Meta:
         model = Task
         fields = ("title", "description", "employee", "location", "due_date",
@@ -179,6 +221,27 @@ class TaskForm(forms.ModelForm):
         self.fields["location"].required = False
         self.fields["description"].required = False
         self.fields["due_time"].required = False
+
+        # Pre-select the saved time on edit: the choices are "HH:MM" strings but
+        # the instance holds time objects. An existing off-block time (from the
+        # old free-form input) is added as its own option so editing can't
+        # silently snap it to 6:00 AM.
+        for name in ("due_time", "notify_time"):
+            value = self.initial.get(name)
+            if hasattr(value, "strftime"):
+                key = value.strftime("%H:%M")
+                self.initial[name] = key
+                field = self.fields[name]
+                known = {v for _, group in field.choices if isinstance(group, (list, tuple))
+                         for v, _ in group}
+                if key not in known:
+                    field.choices = [(key, f"{key} (existing)")] + list(field.choices)
+
+    def clean_due_time(self):
+        return _parse_block(self.cleaned_data.get("due_time"))
+
+    def clean_notify_time(self):
+        return _parse_block(self.cleaned_data.get("notify_time")) or time(8, 0)
 
 
 class TaskCreateForm(TaskForm):

@@ -54,24 +54,29 @@ class TaskDashboardTests(TestCase):
         self.assertContains(r, "Beta task")
         self.assertNotContains(r, "Alpha task")
 
-    def test_list_shows_what_the_employee_submitted(self):
+    def test_detail_shows_what_the_employee_submitted(self):
         """The manager must be able to read the can't-do reason and the proof
         note. The reason used to live only in a title= tooltip — invisible in
-        practice — and the proof note was rendered nowhere at all.
+        practice — and the proof note was rendered nowhere at all. Both now sit
+        on the task detail page, which the list links to.
         """
-        Task.objects.create(
+        blocked = Task.objects.create(
             title="Blocked one", employee=self.emp, due_date=timezone.localdate(),
             status=Task.Status.BLOCKED, blocked_reason="Supply closet is locked",
         )
-        Task.objects.create(
+        done = Task.objects.create(
             title="Done one", employee=self.emp, due_date=timezone.localdate(),
             status=Task.Status.DONE, proof_note="Restocked both shelves",
         )
+        # Readable in full on each task's own page…
+        self.assertContains(self.client.get(f"/dashboard/tasks/{blocked.pk}/"),
+                            "Supply closet is locked")
+        self.assertContains(self.client.get(f"/dashboard/tasks/{done.pk}/"),
+                            "Restocked both shelves")
+        # …and reachable: the list links every task to its detail page.
         r = self.client.get("/dashboard/tasks/")
-        self.assertContains(r, "Supply closet is locked")
-        self.assertContains(r, "Restocked both shelves")
-        # visible outcome block, not a hover-only attribute
-        self.assertContains(r, "task-outcome", count=2)
+        self.assertContains(r, f"/dashboard/tasks/{blocked.pk}/")
+        self.assertContains(r, f"/dashboard/tasks/{done.pk}/")
 
     def test_employee_detail_shows_the_cant_do_reason(self):
         Task.objects.create(

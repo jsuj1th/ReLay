@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}{{ task.title }} — Task — Relay{% endblock %}
+
+{% block content %}
+<style>
+  .td-grid { display: grid; grid-template-columns: 150px 1fr; gap: 10px 18px; align-items: start; }
+  .td-label { font-family: 'IBM Plex Mono', monospace; font-size: 11px; text-transform: uppercase;
+              letter-spacing: 0.08em; color: #9A8D7E; padding-top: 2px; }
+  .td-value { font-family: 'IBM Plex Sans', sans-serif; font-size: 15px; color: #2B2521; }
+  .td-card { background: #F1EADD; border: 1px solid #E4DACB; padding: 20px 24px; margin-bottom: 16px; }
+  .td-outcome { border-left: 3px solid #5F7A52; padding: 4px 0 4px 12px; white-space: pre-wrap; }
+  .td-outcome.blocked { border-left-color: #C1440E; }
+</style>
+
+<div class="d-flex align-items-center mb-4" style="gap:12px;flex-wrap:wrap;">
+  <a href="{% url 'dashboard:tasks' %}" class="relay-btn"
+     style="font-family:'IBM Plex Mono',monospace;font-size:14px;padding:7px 14px;">← Back</a>
+  <div style="flex:1;">
+    <h2 class="page-title" style="margin-bottom:2px;">{{ task.title }}</h2>
+    <span class="section-label">
+      {% if task.status == "DONE" %}Done{% elif task.status == "BLOCKED" %}Can't do{% else %}Open{% endif %}
+      {% if task.is_overdue %} · overdue{% endif %}
+    </span>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'dashboard:task_edit' task.pk %}" class="relay-btn">Edit</a>
+    <form method="post" action="{% url 'dashboard:task_delete' task.pk %}" class="d-inline"
+          data-confirm="Delete this task{% if task.occurrences.exists %} and its {{ task.occurrences.count }} generated repeat(s){% endif %}?">
+      {% csrf_token %}
+      <button type="submit" class="relay-btn" style="color:#C1440E;">Delete</button>
+    </form>
+  </div>
+</div>
+
+<div class="td-card">
+  <div class="td-grid">
+    <div class="td-label">Assigned to</div>
+    <div class="td-value">{{ task.employee.name }}{% if task.employee.get_employee_type_display %} · {{ task.employee.get_employee_type_display }}{% endif %}</div>
+
+    <div class="td-label">Location</div>
+    <div class="td-value">{{ task.location.name|default:"—" }}</div>
+
+    <div class="td-label">Deadline</div>
+    <div class="td-value">
+      {{ task.due_date|date:"D, M j, Y" }}
+      {% if task.due_time %}at {{ task.due_time|time:"g:i A" }}{% else %}<span style="color:#9A8D7E;">end of day</span>{% endif %}
+      {% if task.is_overdue %}<span style="color:#C1440E;"> · overdue</span>{% endif %}
+    </div>
+
+    {% if task.description %}
+    <div class="td-label">Details</div>
+    <div class="td-value" style="white-space:pre-wrap;">{{ task.description }}</div>
+    {% endif %}
+
+    <div class="td-label">Repeats</div>
+    <div class="td-value">{{ task.get_recurrence_display|default:"Once" }}</div>
+
+    <div class="td-label">Reminders</div>
+    <div class="td-value">
+      Texted at {{ task.notify_time|time:"g:i A" }}
+      {% if task.nag_until_done %} · re-texted every 24h until done{% endif %}
+    </div>
+
+    <div class="td-label">Proof required</div>
+    <div class="td-value">{{ task.get_proof_display }}</div>
+
+    {% if task.completed_at %}
+    <div class="td-label">Completed</div>
+    <div class="td-value">{{ task.completed_at|date:"M j, Y · g:i A" }}</div>
+    {% endif %}
+
+    <div class="td-label">Created</div>
+    <div class="td-value">{{ task.created_at|date:"M j, Y · g:i A" }}</div>
+  </div>
+</div>
+
+{% if task.blocked_reason or task.proof_note or task.proof_photo %}
+<div class="td-card">
+  <div class="td-label" style="margin-bottom:8px;">
+    {% if task.status == "BLOCKED" %}Reason given{% else %}Proof submitted{% endif %}
+  </div>
+  <div class="td-outcome {% if task.status == 'BLOCKED' %}blocked{% endif %}">
+    {% if task.blocked_reason %}{{ task.blocked_reason }}{% endif %}
+    {% if task.proof_note %}{{ task.proof_note }}{% endif %}
+  </div>
+  {% if task.proof_photo %}
+  <div style="margin-top:12px;">
+    <a href="{{ task.proof_photo.url }}" target="_blank" rel="noopener">
+      <img src="{{ task.proof_photo.url }}" alt="Submitted proof"
+           style="max-width:320px;max-height:320px;border:1px solid #C4B7A6;">
+    </a>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if repeats %}
+<div class="td-card">
+  <div class="td-label" style="margin-bottom:8px;">Generated repeats</div>
+  {% for r in repeats %}
+  <div style="display:flex;gap:10px;align-items:baseline;padding:3px 0;">
+    <a href="{% url 'dashboard:task_detail' r.pk %}" style="color:#8A3A2E;font-family:'IBM Plex Mono',monospace;font-size:13px;">
+      {{ r.due_date|date:"M j, Y" }}
+    </a>
+    <span style="font-size:13px;color:#6B5F54;">
+      {% if r.status == "DONE" %}Done{% elif r.status == "BLOCKED" %}Can't do{% else %}Open{% endif %}
+    </span>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

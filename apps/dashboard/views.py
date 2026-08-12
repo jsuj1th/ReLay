@@ -1370,6 +1370,18 @@ def task_list(request):
 
 
 @login_required
+def task_detail(request, pk):
+    """Everything about one task — keeps the list itself scannable."""
+    task = get_object_or_404(
+        Task.objects.select_related("employee", "location"), pk=pk
+    )
+    return render(request, "dashboard/task_detail.html", {
+        "task": task,
+        "repeats": task.occurrences.select_related("employee").order_by("due_date")[:20],
+    })
+
+
+@login_required
 def task_create(request):
     """Assign a task to one or more employees. Each gets an independent copy."""
     form = TaskCreateForm(request.POST or None)
