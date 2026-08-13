@@ -24,6 +24,11 @@
   </div>
   <div class="d-flex gap-2">
     <a href="{% url 'dashboard:task_edit' task.pk %}" class="relay-btn">Edit</a>
+    <form method="post" action="{% url 'dashboard:task_resend' task.pk %}" class="d-inline"
+          data-confirm="Text this task to {{ task.employee.name }} again?">
+      {% csrf_token %}
+      <button type="submit" class="relay-btn">Resend SMS</button>
+    </form>
     <form method="post" action="{% url 'dashboard:task_delete' task.pk %}" class="d-inline"
           data-confirm="Delete this task{% if task.occurrences.exists %} and its {{ task.occurrences.count }} generated repeat(s){% endif %}?">
       {% csrf_token %}

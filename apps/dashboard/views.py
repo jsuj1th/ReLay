@@ -1453,6 +1453,18 @@ def task_edit(request, pk):
 
 
 @login_required
+def task_resend(request, pk):
+    """Text the assignment again — for when the employee says they never got it."""
+    task = get_object_or_404(Task.objects.select_related("employee"), pk=pk)
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+    notify_task_assigned(task)
+    logger.info("Task notification resent: id=%s", task.pk)
+    messages.success(request, f"Task re-texted to {task.employee.name}.")
+    return redirect("dashboard:task_detail", pk=task.pk)
+
+
+@login_required
 def task_delete(request, pk):
     task = get_object_or_404(Task, pk=pk)
     if request.method != "POST":

@@ -41,6 +41,7 @@ urlpatterns = [
     path("tasks/new/", views.task_create, name="task_create"),
     path("tasks/<int:pk>/", views.task_detail, name="task_detail"),
     path("tasks/<int:pk>/edit/", views.task_edit, name="task_edit"),
+    path("tasks/<int:pk>/resend/", views.task_resend, name="task_resend"),
     path("tasks/<int:pk>/delete/", views.task_delete, name="task_delete"),
     path("locations/<int:pk>/", views.location_detail, name="location_detail"),
 ]

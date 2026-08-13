@@ -1,5 +1,7 @@
 from django import forms
-from datetime import time, datetime
+from django.utils import timezone
+from datetime import time, datetime, timedelta
+from apps.tasks.models import DEFAULT_NOTIFY_TIME
 from apps.leaves.models import Leave
 from apps.accounts.models import Employee
 from apps.shifts.models import Shift
@@ -259,6 +261,7 @@ class TaskForm(forms.ModelForm):
     )
     # Typed straight in (step=1800 nudges the browser's picker to half hours).
     notify_time = forms.TimeField(
+        required=False,
         widget=forms.TimeInput(
             attrs={"type": "time", "step": 1800, "class": "form-control"},
             format="%H:%M",
@@ -279,7 +282,8 @@ class TaskForm(forms.ModelForm):
         }
         help_texts = {
             "due_time": "Deadline time of day. Leave blank for end of day.",
-            "notify_time": "Recurring tasks are created and texted at this time. Half hours only (:00 or :30).",
+            "due_date": "Leave blank for tomorrow.",
+            "notify_time": "Recurring tasks are created and texted at this time. Half hours only (:00 or :30). Blank means 9:00 AM.",
             "nag_until_done": "Text every 24 hours after the deadline until it's done.",
             "recurrence": "Repeats are generated hourly by the run_tasks command.",
         }
@@ -290,6 +294,7 @@ class TaskForm(forms.ModelForm):
             self.fields["employee"].queryset = _active_roster()
         self.fields["description"].required = False
         self.fields["due_time"].required = False
+        self.fields["due_date"].required = False
 
         # due_time is a picker of "HH:MM" strings but the instance holds a time
         # object, so format the initial value to match an option. An off-block
@@ -314,13 +319,19 @@ class TaskForm(forms.ModelForm):
     def clean_due_time(self):
         return _parse_block(self.cleaned_data.get("due_time"))
 
+    def clean_due_date(self):
+        """Blank means tomorrow — the common case for "deal with this next day"."""
+        return self.cleaned_data.get("due_date") or (
+            timezone.localdate() + timedelta(days=1)
+        )
+
     def clean_notify_time(self):
         """Half hours only. The widget's step=1800 is a browser hint, not a rule,
         so reject odd minutes here rather than silently rounding the manager's
         input to something they didn't pick."""
         value = self.cleaned_data.get("notify_time")
         if value is None:
-            return value
+            return DEFAULT_NOTIFY_TIME
         if value.minute not in (0, 30):
             raise forms.ValidationError(
                 "Use half hours — minutes must be 00 or 30 (e.g. 8:00 or 8:30)."

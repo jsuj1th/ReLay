@@ -22,7 +22,7 @@ class TaskModelTests(TestCase):
         self.assertEqual(self.task.status, Task.Status.OPEN)
         self.assertEqual(self.task.notes, "")
         self.assertEqual(self.task.recurrence, Task.Recurrence.ONCE)
-        self.assertEqual(self.task.notify_time, time(8, 0))
+        self.assertEqual(self.task.notify_time, time(9, 0))
         self.assertFalse(self.task.nag_until_done)
         self.assertIsNone(self.task.due_time)
         self.assertIsNone(self.task.series)

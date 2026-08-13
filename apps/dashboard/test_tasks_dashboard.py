@@ -157,6 +157,22 @@ class TaskDashboardTests(TestCase):
         self.assertContains(r, "Ada task")
         self.assertNotContains(r, "Grace task")
 
+    def test_blank_due_date_and_notify_time_default_to_tomorrow_9am(self):
+        with patch("apps.dashboard.views.notify_task_assigned"):
+            self.client.post("/dashboard/tasks/new/",
+                             self.form_data(due_date="", notify_time=""))
+        task = Task.objects.get(title="Restock room 3")
+        self.assertEqual(task.due_date, timezone.localdate() + timedelta(days=1))
+        self.assertEqual(task.notify_time, time(9, 0))
+
+    def test_resend_texts_the_task_again(self):
+        task = Task.objects.create(title="Restock room 3", employee=self.emp,
+                                   due_date=timezone.localdate())
+        with patch("apps.dashboard.views.notify_task_assigned") as notify:
+            r = self.client.post(f"/dashboard/tasks/{task.pk}/resend/")
+        notify.assert_called_once_with(task)
+        self.assertEqual(r.status_code, 302)
+
     def test_notify_time_must_be_on_a_half_hour(self):
         """step=1800 is only a browser hint — the server rejects odd minutes."""
         with patch("apps.dashboard.views.notify_task_assigned"):

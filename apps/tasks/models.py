@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 # same mechanism as the public schedule (apps/dashboard/views.py:1184).
 TASK_SALT = "task-link"
 LINK_MAX_AGE = 60 * 60 * 24 * 30  # 30 days
+DEFAULT_NOTIFY_TIME = time(9, 0)
 
 
 class Task(models.Model):
@@ -52,7 +53,7 @@ class Task(models.Model):
         help_text="Deadline time of day. Blank means end of day.",
     )
     notify_time = models.TimeField(
-        default=time(8, 0),
+        default=DEFAULT_NOTIFY_TIME,
         help_text="Recurring tasks are created and texted at this time on their due date.",
     )
     nag_until_done = models.BooleanField(
