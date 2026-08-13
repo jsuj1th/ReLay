@@ -17,17 +17,21 @@
 <!-- Location Cards -->
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-bottom:40px;">
   {% for item in location_data %}
-    {% if item.status == "good" %}{% with bc="#5F7A52" bl="Good" %}
-    <div style="background:#F1EADD;border:1px solid #E4DACB;border-top:5px solid {{ bc }};padding:16px;display:flex;flex-direction:column;justify-content:space-between;">
+    <div style="background:#F1EADD;border:1px solid #E4DACB;border-top:5px solid {{ item.color }};padding:16px;display:flex;flex-direction:column;justify-content:space-between;">
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:{{ bc }};">{{ bl }}</span>
-          <span style="width:10px;height:10px;border-radius:50%;background:{{ bc }};flex-shrink:0;"></span>
+          <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:{{ item.color }};">{{ item.label }}</span>
+          <span style="width:10px;height:10px;border-radius:50%;background:{{ item.color }};flex-shrink:0;"></span>
         </div>
         <a href="{% url 'dashboard:location_detail' item.location.id %}" style="font-family:'Spectral',serif;font-size:17px;font-weight:600;color:#2B2521;text-decoration:none;display:block;line-height:1.2;margin-bottom:2px;">{{ item.location.name }}</a>
         <div style="font-family:'IBM Plex Sans',sans-serif;font-size:13px;color:#8A8073;margin-bottom:10px;">{{ item.location.city }}, {{ item.location.state }}</div>
-        <div style="font-family:'IBM Plex Mono',monospace;font-size:19px;font-weight:700;color:{{ bc }};letter-spacing:-0.5px;">{{ item.providers }}P : {{ item.mas }}MA</div>
-        <div style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;color:#9A8D7E;margin-top:3px;">Providers : Medical Assistants</div>
+        {% if item.status == "unscheduled" %}
+        <div style="font-family:'IBM Plex Mono',monospace;font-size:19px;font-weight:700;color:{{ item.color }};letter-spacing:-0.5px;">—</div>
+        <div style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;color:#9A8D7E;margin-top:3px;">No shifts scheduled today</div>
+        {% else %}
+        <div style="font-family:'IBM Plex Mono',monospace;font-size:19px;font-weight:700;color:{{ item.color }};letter-spacing:-0.5px;">{{ item.providers }}P : {{ item.mas }}MA</div>
+        <div style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;color:#9A8D7E;margin-top:3px;">Providers : Medical Assistants on duty</div>
+        {% endif %}
         {% if item.pending_count %}
         <div style="margin-top:8px;"><a href="{% url 'dashboard:leaves' %}?location={{ item.location.id }}&status=PENDING" class="relay-badge-pending" style="text-decoration:none;">{{ item.pending_count }} pending{% if item.pending_count != 1 %}s{% endif %}</a></div>
         {% endif %}
@@ -36,45 +40,6 @@
         <a href="{% url 'dashboard:location_detail' item.location.id %}" style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#9A8D7E;text-decoration:none;">View shift →</a>
       </div>
     </div>
-    {% endwith %}{% elif item.status == "warning" %}{% with bc="#C98B3A" bl="Warning" %}
-    <div style="background:#F1EADD;border:1px solid #E4DACB;border-top:5px solid {{ bc }};padding:16px;display:flex;flex-direction:column;justify-content:space-between;">
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:{{ bc }};">{{ bl }}</span>
-          <span style="width:10px;height:10px;border-radius:50%;background:{{ bc }};flex-shrink:0;"></span>
-        </div>
-        <a href="{% url 'dashboard:location_detail' item.location.id %}" style="font-family:'Spectral',serif;font-size:17px;font-weight:600;color:#2B2521;text-decoration:none;display:block;line-height:1.2;margin-bottom:2px;">{{ item.location.name }}</a>
-        <div style="font-family:'IBM Plex Sans',sans-serif;font-size:13px;color:#8A8073;margin-bottom:10px;">{{ item.location.city }}, {{ item.location.state }}</div>
-        <div style="font-family:'IBM Plex Mono',monospace;font-size:19px;font-weight:700;color:{{ bc }};letter-spacing:-0.5px;">{{ item.providers }}P : {{ item.mas }}MA</div>
-        <div style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;color:#9A8D7E;margin-top:3px;">Providers : Medical Assistants</div>
-        {% if item.pending_count %}
-        <div style="margin-top:8px;"><a href="{% url 'dashboard:leaves' %}?location={{ item.location.id }}&status=PENDING" class="relay-badge-pending" style="text-decoration:none;">{{ item.pending_count }} pending{% if item.pending_count != 1 %}s{% endif %}</a></div>
-        {% endif %}
-      </div>
-      <div style="margin-top:12px;padding-top:10px;border-top:1px solid #E4DACB;">
-        <a href="{% url 'dashboard:location_detail' item.location.id %}" style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#9A8D7E;text-decoration:none;">View shift →</a>
-      </div>
-    </div>
-    {% endwith %}{% else %}{% with bc="#8A3A2E" bl="Critical" %}
-    <div style="background:#F1EADD;border:1px solid #E4DACB;border-top:5px solid {{ bc }};padding:16px;display:flex;flex-direction:column;justify-content:space-between;">
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;color:{{ bc }};">{{ bl }}</span>
-          <span style="width:10px;height:10px;border-radius:50%;background:{{ bc }};flex-shrink:0;"></span>
-        </div>
-        <a href="{% url 'dashboard:location_detail' item.location.id %}" style="font-family:'Spectral',serif;font-size:17px;font-weight:600;color:#2B2521;text-decoration:none;display:block;line-height:1.2;margin-bottom:2px;">{{ item.location.name }}</a>
-        <div style="font-family:'IBM Plex Sans',sans-serif;font-size:13px;color:#8A8073;margin-bottom:10px;">{{ item.location.city }}, {{ item.location.state }}</div>
-        <div style="font-family:'IBM Plex Mono',monospace;font-size:19px;font-weight:700;color:{{ bc }};letter-spacing:-0.5px;">{{ item.providers }}P : {{ item.mas }}MA</div>
-        <div style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;color:#9A8D7E;margin-top:3px;">Providers : Medical Assistants</div>
-        {% if item.pending_count %}
-        <div style="margin-top:8px;"><a href="{% url 'dashboard:leaves' %}?location={{ item.location.id }}&status=PENDING" class="relay-badge-pending" style="text-decoration:none;">{{ item.pending_count }} pending{% if item.pending_count != 1 %}s{% endif %}</a></div>
-        {% endif %}
-      </div>
-      <div style="margin-top:12px;padding-top:10px;border-top:1px solid #E4DACB;">
-        <a href="{% url 'dashboard:location_detail' item.location.id %}" style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#9A8D7E;text-decoration:none;">View shift →</a>
-      </div>
-    </div>
-    {% endwith %}{% endif %}
   {% endfor %}
 </div>
 

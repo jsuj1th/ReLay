@@ -1214,3 +1214,41 @@ class SidebarNavTests(TestCase):
         between_links = re.sub(r"<a\b.*?</a>", "", nav, flags=re.S)
         leftover = [s.strip() for s in re.split(r"<[^>]+>", between_links) if s.strip()]
         self.assertEqual(leftover, [], f"stray text in sidebar: {leftover}")
+
+
+class OverviewStaffingTests(TestCase):
+    """The overview shows who is on duty today — an unscheduled day is blank,
+    not the whole roster (which is what the ratio helper reports by default)."""
+
+    def setUp(self):
+        self.client = Client()
+        User.objects.create_user(username='admin', password='admin123')
+        self.client.login(username='admin', password='admin123')
+        self.location = Location.objects.create(
+            name="Test Hospital", address="1 Main St", city="Testville", state="TX",
+        )
+        self.provider = Employee.objects.create(
+            name="Pat Provider", phone="+15550000101",
+            employee_type=Employee.Type.PROVIDER, location=self.location,
+        )
+        self.ma = Employee.objects.create(
+            name="Morgan MA", phone="+15550000201",
+            employee_type=Employee.Type.MEDICAL_ASSISTANT, location=self.location,
+        )
+
+    def test_nobody_scheduled_today_shows_not_scheduled(self):
+        r = self.client.get("/dashboard/")
+        item = r.context["location_data"][0]
+        self.assertEqual(item["status"], "unscheduled")
+        self.assertEqual((item["providers"], item["mas"]), (0, 0))
+        self.assertContains(r, "No shifts scheduled today")
+
+    def test_scheduled_staff_are_counted(self):
+        today = timezone.localdate()
+        for emp in (self.provider, self.ma):
+            Shift.objects.create(employee=emp, date=today,
+                                 start_time="09:00", end_time="17:00")
+        r = self.client.get("/dashboard/")
+        item = r.context["location_data"][0]
+        self.assertEqual((item["providers"], item["mas"]), (1, 1))
+        self.assertNotEqual(item["status"], "unscheduled")

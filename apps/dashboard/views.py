@@ -61,28 +61,49 @@ def logout_view(request):
     return redirect("dashboard:login")
 
 
+# Card accent per staffing status, so the template renders one card, not four.
+STAFFING_BADGE = {
+    "good": ("#5F7A52", "Good"),
+    "warning": ("#C98B3A", "Warning"),
+    "critical": ("#8A3A2E", "Critical"),
+    "unscheduled": ("#9A8D7E", "Not scheduled"),
+}
+
+
 @login_required
 def overview(request):
     logger.debug("overview: user=%s", request.user)
     today = timezone.localdate()
     locations = Location.objects.all()
     location_data = []
+    # Who is actually on duty today, not who could be: the ratio helper counts
+    # the whole roster on an unscheduled day, which reads here as staffing that
+    # doesn't exist. One query for which locations have any shift today.
+    scheduled_locations = set(
+        Shift.objects.filter(date=today).values_list("employee__location_id", flat=True)
+    )
     for loc in locations:
-        p, ma = get_active_counts(loc.id, today, today)
-        status = "good"
-        if ma == 0 or p * 2 > ma * 3:
+        p, ma = get_active_counts(loc.id, today, today, count_unscheduled=False)
+        if loc.id not in scheduled_locations:
+            status = "unscheduled"
+        elif ma == 0 or p * 2 > ma * 3:
             status = "critical"
         elif p > ma:
             status = "warning"
+        else:
+            status = "good"
         pending_count = Leave.objects.filter(
             employee__location=loc,
             status=Leave.Status.PENDING,
         ).count()
+        color, label = STAFFING_BADGE[status]
         location_data.append({
             "location": loc,
             "providers": p,
             "mas": ma,
             "status": status,
+            "color": color,
+            "label": label,
             "pending_count": pending_count,
         })
 

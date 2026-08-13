@@ -114,6 +114,13 @@ class RatioEngineTests(TestCase):
         self.assertEqual(p, 3)
         self.assertEqual(ma, 4)
 
+    def test_count_unscheduled_false_reports_nobody_on_an_unscheduled_day(self):
+        """The overview asks who is on duty, not who could be."""
+        far_future = self.today + timedelta(days=200)
+        p, ma = get_active_counts(self.location.id, far_future, far_future,
+                                  count_unscheduled=False)
+        self.assertEqual((p, ma), (0, 0))
+
     def test_only_scheduled_employees_counted_once_shifts_exist(self):
         """Once any shift exists for the date, unscheduled employees drop off."""
         target_date = self.today + timedelta(days=201)

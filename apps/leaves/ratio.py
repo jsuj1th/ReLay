@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 DEBUG = getattr(settings, 'SMS_DEBUG', False)
 
 
-def get_active_counts(location_id: int, start_date: date, end_date: date, exclude_employee_id: int = None):
+def get_active_counts(location_id: int, start_date: date, end_date: date,
+                      exclude_employee_id: int = None, count_unscheduled: bool = True):
     """
     Returns (provider_count, ma_count) of active employees at the location who
     are NOT on APPROVED/EXTREME leave for any day in the given range.
@@ -27,6 +28,9 @@ def get_active_counts(location_id: int, start_date: date, end_date: date, exclud
     all — i.e. that day hasn't been scheduled yet — every active employee is
     counted, matching pre-shifts behavior. This keeps un-scheduled days from
     auto-rejecting leaves rather than treating them as zero-staffed.
+
+    count_unscheduled=False turns that fallback off, for callers that want who
+    is actually on duty (the overview) rather than who could be.
     """
     from apps.leaves.models import Leave
     from apps.accounts.models import Employee
@@ -66,7 +70,7 @@ def get_active_counts(location_id: int, start_date: date, end_date: date, exclud
     base_qs = Employee.objects.filter(location_id=location_id, is_active=True)
     # Fallback: only narrow to scheduled employees when shifts exist for the
     # range. No shifts at all → day not scheduled yet → count everyone.
-    if scheduled_ids:
+    if scheduled_ids or not count_unscheduled:
         base_qs = base_qs.filter(id__in=scheduled_ids)
 
     providers = base_qs.filter(
