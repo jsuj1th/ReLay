@@ -117,7 +117,7 @@ class TaskNotificationTests(TestCase):
 
     def test_the_sms_actually_delivered_carries_the_task_and_its_link(self):
         """The batch renderer must know about task types. When it does not, the
-        employee gets a bare 'RELAY UPDATES' header with the task stripped out."""
+        employee gets a bare 'PCRR TASK ALERT' header with the task stripped out."""
         from unittest.mock import patch
 
         from apps.messaging.notifications import notify_task_assigned

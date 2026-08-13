@@ -120,13 +120,13 @@ def send_notification_batch(employee):
         by_type.setdefault(notif.notification_type, []).append(notif)
 
     # Build combined message
-    lines = ["📋 RELAY UPDATES:\n"]
+    lines = ["📋 PCRR TASK ALERT:\n"]
 
     for notif_type, notifs in by_type.items():
         heading, cap = BATCH_SECTIONS.get(notif_type, (None, None))
         if heading is None:
             # A type with no section here used to vanish from the SMS entirely,
-            # leaving the employee a bare "RELAY UPDATES" header. Fall back to
+            # leaving the employee a bare "PCRR TASK ALERT" header. Fall back to
             # the type's own label rather than dropping the message.
             heading = notif_type.replace("_", " ")
             logger.warning("No batch section for notification type %s", notif_type)
