@@ -285,14 +285,12 @@ def _task_deadline_label(task):
     return label
 
 
-def notify_task_assigned(task, send_immediately=False):
+def notify_task_assigned(task, send_immediately=True):
     """Text an employee a newly assigned task and its completion link.
-    Tasks due today always send now. Not gated by the shift SMS switch — that
+    Always sends now: the text carries the link they act on, so holding it in a
+    batch window just delays the work. Not gated by the shift SMS switch — that
     toggle is about schedules, and a task with no text is a task nobody sees.
     """
-    if task.due_date == timezone.localdate():
-        send_immediately = True
-
     message = (
         f"Task: {task.title} | due {_task_deadline_label(task)} "
         f"| mark done: {task.link_url}"

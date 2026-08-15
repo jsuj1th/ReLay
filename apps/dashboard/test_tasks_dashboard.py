@@ -230,3 +230,16 @@ class TaskDashboardTests(TestCase):
             self.client.post("/dashboard/tasks/new/", self.form_data(
                 employees=[roamer.id], **{f"location_for_{roamer.id}": pcrr.id}))
         self.assertEqual(Task.objects.get().location, pcrr)
+
+    def test_assignment_texts_immediately_even_when_due_later(self):
+        """A task text carries the link the employee acts on, so it must not sit
+        in the batch window — future-dated assignments send now too."""
+        from apps.messaging.models import NotificationQueue
+        with patch("apps.messaging.notifications.send_sms", return_value=True) as send:
+            self.client.post("/dashboard/tasks/new/",
+                             self.form_data(due_date=(timezone.localdate()
+                                                      + timedelta(days=9)).isoformat()))
+        send.assert_called_once()
+        notif = NotificationQueue.objects.get(
+            notification_type=NotificationQueue.NotificationType.TASK_ASSIGNED)
+        self.assertTrue(notif.is_sent)

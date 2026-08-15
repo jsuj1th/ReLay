@@ -45,10 +45,20 @@ TELNYX_API_KEY=$(get /relay/prod/telnyx_api_key)
 TELNYX_PUBLIC_KEY=$(get /relay/prod/telnyx_public_key)
 TELNYX_PHONE_NUMBER=$(get /relay/prod/telnyx_phone_number)
 
+# Public URL for links we text out (task completion links). Read from instance
+# metadata rather than hardcoded: the EIP can't be templated in here without a
+# dependency cycle, and without this Django falls back to localhost, which
+# makes every texted link useless on a phone.
+IMDS_TOKEN=$(curl -sf -X PUT http://169.254.169.254/latest/api/token \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 60" || true)
+PUBLIC_IP=$(curl -sf -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" \
+  http://169.254.169.254/latest/meta-data/public-ipv4 || true)
+
 cat > .env <<ENV
 DJANGO_SETTINGS_MODULE=lms.settings.singlebox
 DEBUG=False
 ALLOWED_HOSTS=${allowed_hosts}
+SITE_BASE_URL=http://$PUBLIC_IP
 SECRET_KEY=$SECRET_KEY
 DATABASE_URL=$DATABASE_URL
 REDIS_URL=redis://localhost:6379/0
