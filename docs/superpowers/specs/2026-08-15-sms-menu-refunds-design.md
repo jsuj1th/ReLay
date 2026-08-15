@@ -99,11 +99,30 @@ review and decide. Refunds are not Super-Admin-only — the people who see the
 work are the people who approve the spend. Employees never see the queue; they
 interact only over SMS.
 
-### Skipping the receipt is allowed
+### Skipping the receipt is allowed, and the manager can chase it
 
 Replying `SKIP` at the receipt step submits the request without an image. A
 missing receipt is a conversation for the manager, not a reason to lose the
 record of what was spent. The queue shows plainly whether an image is attached.
+
+A request with no receipt carries a **Request receipt** action, which texts the
+employee asking for the photo of that specific expense — quoting the amount and
+reason so they know which one is meant.
+
+### A chased receipt attaches by state on the request, not by conversation
+
+The obvious implementation is to put the employee back into a menu flow and wait
+for the next picture. It breaks in practice: menu sessions live in the cache
+with a 24-hour life, and someone asked for a receipt on Friday replies on
+Monday, by which time the session is gone and their photo has nowhere to land.
+
+Instead the request itself remembers it is waiting (`receipt_requested_at`). An
+inbound picture from someone who is **not** mid-flow attaches to their most
+recent refund that was asked for a receipt and still has none, within 30 days.
+That survives cache expiry, a redeploy, and a reply days later.
+
+A picture that matches nothing gets a plain reply explaining how to start a
+refund, rather than silence.
 
 ## Data model summary
 
@@ -115,6 +134,7 @@ RefundRequest
   reason        Text
   receipt       ImageField(upload_to="receipts/%Y/%m/", blank=True)   # S3
   status        PENDING | APPROVED | REJECTED   (default PENDING)
+  receipt_requested_at  DateTime (null; set when a manager chases the receipt)
   decided_by    FK User (null until decided)
   decided_at    DateTime (null until decided)
   decision_note Text (blank)
@@ -147,6 +167,12 @@ receipt step, is downloaded and attached. A non-image or an oversize item is
 refused with a plain reply and the step repeats. Webhook retries are already
 deduplicated by message id, so a redelivered picture cannot attach twice.
 
+**Chasing a receipt.** A request with no image shows *Request receipt*. Pressing
+it stamps `receipt_requested_at` and texts the employee, quoting the amount and
+reason. Their next picture — whenever it arrives, with no menu session needed —
+attaches to that request and the manager sees it in the queue. Pressing it again
+re-sends the ask.
+
 **Decision.** A manager opens Refunds, sees the receipt, and approves or rejects
 with an optional note. The employee is texted immediately — refunds are about
 money, so the answer does not sit in the batch window.
@@ -159,6 +185,8 @@ money, so the answer does not sit in the batch window.
 - **Unparseable amount:** re-prompt with an example. Three failures in a row
   drop out of the flow with the menu, rather than trapping someone in a loop.
 - **Unregistered number:** the existing "not registered" reply, unchanged.
+- **A picture that matches no request:** replied to with how to start a refund.
+  Two people cannot collide here — the match is per employee, newest first.
 - **S3 unavailable at upload:** the exception is logged and the request is saved
   without the receipt, flagged in the queue as missing, rather than 500ing at
   someone holding a phone.
@@ -170,6 +198,10 @@ money, so the answer does not sit in the batch window.
   amount, and the drop-out after repeated failures.
 - MMS handling with the download mocked: image stored; wrong content type
   refused; oversize refused; fetch failure still records the request.
+- Chased receipts: a picture with no active session attaches to the request that
+  asked for one; it picks the newest when two are open; it ignores requests that
+  already have an image or were never chased; beyond 30 days it does not attach
+  and the sender is told how to start a refund.
 - Menu routing: every option lands in the right flow, and `MENU`/`STATUS` still
   work mid-flow.
 - Dashboard: queue lists pending, approve and reject each set status, decider
