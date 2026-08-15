@@ -109,6 +109,42 @@ A request with no receipt carries a **Request receipt** action, which texts the
 employee asking for the photo of that specific expense — quoting the amount and
 reason so they know which one is meant.
 
+### A manager can ask a question, and the reply lands on the request
+
+Beyond the receipt, a manager often needs one fact before deciding — "which
+clinic was this for?", "was this the airport run?". The queue therefore has an
+**Ask a question** action: type it, the employee is texted it alongside the
+amount and reason, and their reply is recorded against that request.
+
+### The exchange is an append-only thread, not a question and answer field
+
+A pair of `question`/`answer` columns handles one round and then overwrites, so
+a second question destroys the first exchange. `RefundMessage` rows instead
+record each turn — who, which way, what was said, when — which reads as a
+conversation in the queue and matches the append-only trail chosen in
+`2026-08-13-roles-delegation-design.md`. Chasing a receipt writes a row too, so
+the thread is the whole story of the request.
+
+### A photo is a receipt; a text is an answer
+
+Routing an inbound message needs an order of precedence, because a bare `3`
+could be a menu choice or somebody answering "which location?".
+
+1. **Global commands win** — `MENU`, `STATUS`, `HELP`, `EXIT`, `LEAVE`,
+   `DROP`. Someone must always be able to escape, whatever is pending.
+2. **A live menu flow wins next** — mid leave request, replies belong to it.
+3. **Media attaches as a receipt**, to a request awaiting one.
+4. **Otherwise, if a question is outstanding, the text is its answer.**
+5. **Failing all of that**, the menu, as today.
+
+So a question is answered by free text, and anyone who would rather start over
+types `MENU` and gets it. The employee is told as much in the text: *"Reply with
+your answer, or MENU for the menu."*
+
+Only one question is outstanding at a time; asking again supersedes the previous
+ask and says so in the thread. Answers are accepted for 30 days, the same window
+as receipts.
+
 ### A chased receipt attaches by state on the request, not by conversation
 
 The obvious implementation is to put the employee back into a menu flow and wait
@@ -116,10 +152,11 @@ for the next picture. It breaks in practice: menu sessions live in the cache
 with a 24-hour life, and someone asked for a receipt on Friday replies on
 Monday, by which time the session is gone and their photo has nowhere to land.
 
-Instead the request itself remembers it is waiting (`receipt_requested_at`). An
-inbound picture from someone who is **not** mid-flow attaches to their most
-recent refund that was asked for a receipt and still has none, within 30 days.
-That survives cache expiry, a redeploy, and a reply days later.
+Instead the request itself remembers what it is waiting for (`awaiting` and
+`awaiting_since`). An inbound picture from someone who is **not** mid-flow
+attaches to their most recent refund awaiting a receipt, within 30 days. That
+survives cache expiry, a redeploy, and a reply days later — and the same state
+carries an outstanding question.
 
 A picture that matches nothing gets a plain reply explaining how to start a
 refund, rather than silence.
@@ -134,11 +171,21 @@ RefundRequest
   reason        Text
   receipt       ImageField(upload_to="receipts/%Y/%m/", blank=True)   # S3
   status        PENDING | APPROVED | REJECTED   (default PENDING)
-  receipt_requested_at  DateTime (null; set when a manager chases the receipt)
+  awaiting       NONE | RECEIPT | ANSWER  (what the employee owes us, if anything)
+  awaiting_since DateTime (null; when that ask went out — bounds the 30-day window)
   decided_by    FK User (null until decided)
   decided_at    DateTime (null until decided)
   decision_note Text (blank)
   created_at    DateTime
+```
+
+```
+RefundMessage                       # append-only thread, oldest first
+  refund      FK RefundRequest
+  direction   ASKED | ANSWERED      # ASKED covers questions and receipt chases
+  body        Text                  # the question, the answer, or "receipt requested"
+  author      FK User (null when the employee sent it)
+  created_at  DateTime
 ```
 
 Ordering: pending first, then newest. A refund carries its location so the
@@ -167,8 +214,13 @@ receipt step, is downloaded and attached. A non-image or an oversize item is
 refused with a plain reply and the step repeats. Webhook retries are already
 deduplicated by message id, so a redelivered picture cannot attach twice.
 
+**Asking a question.** *Ask a question* on a request texts it to the employee
+with the amount and reason for context, sets `awaiting = ANSWER`, and records
+the ask in the thread. Their reply is stored as the answer, clears `awaiting`,
+and shows in the queue under the question.
+
 **Chasing a receipt.** A request with no image shows *Request receipt*. Pressing
-it stamps `receipt_requested_at` and texts the employee, quoting the amount and
+it sets `awaiting = RECEIPT` and texts the employee, quoting the amount and
 reason. Their next picture — whenever it arrives, with no menu session needed —
 attaches to that request and the manager sees it in the queue. Pressing it again
 re-sends the ask.
@@ -198,6 +250,12 @@ money, so the answer does not sit in the batch window.
   amount, and the drop-out after repeated failures.
 - MMS handling with the download mocked: image stored; wrong content type
   refused; oversize refused; fetch failure still records the request.
+- Precedence: with a question outstanding, `MENU` still opens the menu, a leave
+  flow in progress still consumes its own replies, a picture still attaches as a
+  receipt, and only a plain text becomes the answer.
+- Questions: the ask and the answer both land in the thread in order; a second
+  ask supersedes the first and both remain readable; an answer after 30 days is
+  not attached.
 - Chased receipts: a picture with no active session attaches to the request that
   asked for one; it picks the newest when two are open; it ignores requests that
   already have an image or were never chased; beyond 30 days it does not attach
