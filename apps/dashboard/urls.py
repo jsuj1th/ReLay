@@ -44,4 +44,8 @@ urlpatterns = [
     path("tasks/<int:pk>/resend/", views.task_resend, name="task_resend"),
     path("tasks/<int:pk>/delete/", views.task_delete, name="task_delete"),
     path("locations/<int:pk>/", views.location_detail, name="location_detail"),
+    path("users/", views.user_list, name="users"),
+    path("users/new/", views.user_create, name="user_create"),
+    path("users/<int:pk>/delete/", views.user_delete, name="user_delete"),
+    path("users/<int:pk>/reset-password/", views.user_reset_password, name="user_reset_password"),
 ]

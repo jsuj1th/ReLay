@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ action }} — Managers — Relay{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center mb-4" style="gap:12px;">
+  <a href="{% url 'dashboard:users' %}" class="relay-btn"
+     style="font-family:'IBM Plex Mono',monospace;font-size:14px;padding:7px 14px;">← Back</a>
+  <h2 class="page-title" style="margin-bottom:0;">{{ action }}{% if target %} · {{ target.username }}{% endif %}</h2>
+</div>
+
+<form method="post" style="max-width:520px;background:#F1EADD;border:1px solid #E4DACB;padding:20px 24px;">
+  {% csrf_token %}
+  {{ form.as_p }}
+
+  {% if not target %}
+  <p>
+    <label for="id_email">Email</label>
+    <input type="email" name="email" id="id_email" class="form-control">
+  </p>
+  <p>
+    <label for="id_employee">Link to a person (optional)</label>
+    <select name="employee" id="id_employee" class="form-control">
+      <option value="">— not linked —</option>
+      {% for emp in employees %}
+      <option value="{{ emp.pk }}">{{ emp.name }} · {{ emp.get_employee_type_display }}</option>
+      {% endfor %}
+    </select>
+    <span style="font-family:'IBM Plex Sans',sans-serif;font-size:12px;color:#9A8D7E;">
+      Linking lets this manager be assigned tasks and texted, as well as sign in.
+    </span>
+  </p>
+  {% endif %}
+
+  <button type="submit" class="relay-btn">{{ action }}</button>
+</form>
+{% endblock %}
