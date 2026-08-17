@@ -1,5 +1,6 @@
 import logging
 import re
+from django.conf import settings
 from django.db import models
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,18 @@ class Employee(models.Model):
         related_name="direct_employees",
     )
     is_active = models.BooleanField(default=True)
+    # A person's dashboard login, when they have one. Managers do; most staff
+    # do not — they sign in through the OTP portal, which resolves to this same
+    # row. SET_NULL so removing a manager's login leaves the person and their
+    # task history intact.
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="employee",
+        help_text="Dashboard login for this person, if they have one.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
