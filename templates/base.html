@@ -879,15 +879,6 @@
       <a class="nav-link {% if request.resolver_match.url_name == 'notification_settings' %}active{% endif %}" href="{% url 'dashboard:notification_settings' %}">
         <i class="bi bi-bell"></i>Notifications
       </a>
-      {% if user.is_superuser %}
-      <hr class="sidebar-divider">
-      <a class="nav-link {% if request.resolver_match.url_name == 'users' %}active{% endif %}" href="{% url 'dashboard:users' %}">
-        <i class="bi bi-person-badge"></i>Managers
-      </a>
-      <a class="nav-link {% if 'location' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'dashboard:locations' %}">
-        <i class="bi bi-building"></i>Locations
-      </a>
-      {% endif %}
       {% if debug %}
       <hr class="sidebar-divider">
       <a class="nav-link nav-link-highlight {% if request.resolver_match.url_name == 'sms_simulator' %}active{% endif %}" href="{% url 'sms_simulator' %}">
@@ -897,9 +888,6 @@
     </nav>
     <div class="sidebar-footer">
       <span class="user-name">{{ user.get_full_name|default:user.username }}</span>
-      <span class="user-role" style="display:block;font-family:'IBM Plex Mono',monospace;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#9A8D7E;">
-        {% if user.is_superuser %}Super admin{% else %}Manager{% endif %}
-      </span>
       <a href="{% url 'dashboard:logout' %}" class="logout-link">
         <i class="bi bi-box-arrow-right"></i>Logout
       </a>

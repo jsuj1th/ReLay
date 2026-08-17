@@ -8,7 +8,6 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
-from django.contrib.auth.forms import SetPasswordForm, UserCreationForm
 from django.contrib import messages
 from django.http import JsonResponse
 from django.utils import timezone
@@ -25,7 +24,6 @@ from apps.shifts.models import Shift
 from apps.messaging.notifications import notify_task_assigned
 from apps.tasks.models import Task
 from apps.dashboard.forms import ShiftForm, AdminContactForm, TaskForm, TaskCreateForm
-from apps.dashboard.permissions import superuser_required
 
 logger = logging.getLogger(__name__)
 
@@ -1498,150 +1496,3 @@ def task_delete(request, pk):
     extra = f" and {occurrences} generated repeat(s)" if occurrences else ""
     messages.success(request, f"Task deleted{extra}.")
     return redirect("dashboard:tasks")
-
-
-# --- Super Admin: manager accounts -------------------------------------------
-# Only Raj sir reaches these. Managers are ordinary Users; nothing here can mint
-# another superuser — that stays a shell-level act (createsuperuser).
-
-
-@superuser_required
-def user_list(request):
-    users = User.objects.select_related("employee").order_by("-is_superuser", "username")
-    return render(request, "dashboard/users.html", {
-        "users": users,
-        "unlinked_employees": Employee.objects.filter(user__isnull=True, is_active=True)
-                                              .order_by("name"),
-    })
-
-
-@superuser_required
-def user_create(request):
-    form = UserCreationForm(request.POST or None)
-    # Optional: attach this login to an existing person, so they can be
-    # assigned tasks and texted as well as sign in.
-    employees = Employee.objects.filter(user__isnull=True, is_active=True).order_by("name")
-    if request.method == "POST" and form.is_valid():
-        new_user = form.save(commit=False)
-        new_user.email = request.POST.get("email", "").strip()
-        new_user.save()
-        emp_id = request.POST.get("employee")
-        if emp_id:
-            Employee.objects.filter(pk=emp_id, user__isnull=True).update(user=new_user)
-        logger.info("Manager login created: %s by=%s", new_user.username, request.user)
-        messages.success(request, f"Manager {new_user.username} added.")
-        return redirect("dashboard:users")
-    return render(request, "dashboard/user_form.html", {
-        "form": form, "employees": employees, "action": "Add",
-    })
-
-
-@superuser_required
-def user_delete(request, pk):
-    if request.method != "POST":
-        return JsonResponse({"error": "Method not allowed"}, status=405)
-    target = get_object_or_404(User, pk=pk)
-    if target.pk == request.user.pk:
-        messages.error(request, "You can't remove your own login.")
-        return redirect("dashboard:users")
-    username = target.username
-    # Employee.user is SET_NULL, so the person and their task history survive.
-    target.delete()
-    logger.info("Manager login removed: %s by=%s", username, request.user)
-    messages.success(request, f"Manager {username} removed.")
-    return redirect("dashboard:users")
-
-
-@superuser_required
-def user_reset_password(request, pk):
-    target = get_object_or_404(User, pk=pk)
-    form = SetPasswordForm(target, request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        form.save()
-        logger.info("Password reset for %s by=%s", target.username, request.user)
-        messages.success(request, f"Password updated for {target.username}.")
-        return redirect("dashboard:users")
-    return render(request, "dashboard/user_form.html", {
-        "form": form, "target": target, "action": "Reset password",
-    })
-
-
-# --- Super Admin: locations ---------------------------------------------------
-
-
-@superuser_required
-def location_list(request):
-    return render(request, "dashboard/locations.html", {
-        "locations": Location.objects.prefetch_related("managers").order_by("name"),
-    })
-
-
-@superuser_required
-def location_create(request):
-    if request.method == "POST":
-        name = request.POST.get("name", "").strip()
-        if not name:
-            messages.error(request, "A location needs a name.")
-        else:
-            loc = Location.objects.create(
-                name=name,
-                address=request.POST.get("address", "").strip(),
-                city=request.POST.get("city", "").strip(),
-                state=request.POST.get("state", "").strip()[:2],
-                phone=request.POST.get("phone", "").strip(),
-            )
-            logger.info("Location created: id=%d name=%s by=%s", loc.id, loc.name, request.user)
-            messages.success(request, f"{loc.name} added.")
-            return redirect("dashboard:locations")
-    return render(request, "dashboard/location_form.html", {
-        "action": "Add", "managers": User.objects.order_by("username"),
-    })
-
-
-@superuser_required
-def location_edit(request, pk):
-    loc = get_object_or_404(Location, pk=pk)
-    if request.method == "POST":
-        loc.name = request.POST.get("name", loc.name).strip()
-        loc.address = request.POST.get("address", "").strip()
-        loc.city = request.POST.get("city", "").strip()
-        loc.state = request.POST.get("state", "").strip()[:2]
-        loc.phone = request.POST.get("phone", "").strip()
-        loc.save()
-        # Responsibility only — this does not restrict what anyone can see.
-        loc.managers.set(User.objects.filter(pk__in=request.POST.getlist("managers")))
-        logger.info("Location updated: id=%d name=%s by=%s", loc.id, loc.name, request.user)
-        messages.success(request, f"{loc.name} updated.")
-        return redirect("dashboard:locations")
-    return render(request, "dashboard/location_form.html", {
-        "action": "Edit", "location": loc,
-        "managers": User.objects.order_by("username"),
-        "assigned_ids": list(loc.managers.values_list("id", flat=True)),
-    })
-
-
-@superuser_required
-def location_delete(request, pk):
-    if request.method != "POST":
-        return JsonResponse({"error": "Method not allowed"}, status=405)
-    loc = get_object_or_404(Location, pk=pk)
-    # Refuse rather than cascade: deleting a site should never silently take
-    # employees, shifts, and task history with it.
-    blockers = []
-    employees = Employee.objects.filter(location=loc).count()
-    if employees:
-        blockers.append(f"{employees} employee(s)")
-    tasks = Task.objects.filter(location=loc).count()
-    if tasks:
-        blockers.append(f"{tasks} task(s)")
-    if blockers:
-        messages.error(
-            request,
-            f"{loc.name} still has {' and '.join(blockers)}. Move them first.",
-        )
-        return redirect("dashboard:locations")
-    name = loc.name
-    loc.delete()
-    logger.info("Location removed: %s by=%s", name, request.user)
-    messages.success(request, f"{name} removed.")
-    return redirect("dashboard:locations")

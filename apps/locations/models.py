@@ -1,4 +1,3 @@
-from django.conf import settings
 from django.db import models
 
 
@@ -8,15 +7,6 @@ class Location(models.Model):
     city = models.CharField(max_length=100)
     state = models.CharField(max_length=2)
     phone = models.CharField(max_length=20, blank=True)
-    # Who is responsible for this site. Deliberately NOT a filter: managers see
-    # every location's data (see the design doc). This drives display and
-    # alert routing only.
-    managers = models.ManyToManyField(
-        settings.AUTH_USER_MODEL,
-        blank=True,
-        related_name="managed_locations",
-        help_text="Managers responsible for this site.",
-    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
