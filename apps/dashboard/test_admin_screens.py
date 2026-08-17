@@ -151,3 +151,32 @@ class LocationAdminTests(TestCase):
     def test_location_delete_rejects_get(self):
         response = self.client.get(f"/dashboard/locations/{self.site.pk}/delete/")
         self.assertEqual(response.status_code, 405)
+
+
+class RoleNavigationTests(TestCase):
+    """Managers must not see admin-only nav entries — a link they cannot use
+    is a support call waiting to happen."""
+
+    def setUp(self):
+        self.client = Client()
+        self.boss = User.objects.create_superuser(
+            username="raj", password="pw", email="raj@example.com",
+        )
+        self.manager = User.objects.create_user(username="priya", password="pw")
+
+    def test_super_admin_sees_the_admin_links(self):
+        self.client.force_login(self.boss)
+        response = self.client.get("/dashboard/")
+        self.assertContains(response, 'href="/dashboard/users/"')
+        self.assertContains(response, 'href="/dashboard/locations/"')
+
+    def test_manager_does_not_see_the_admin_links(self):
+        self.client.force_login(self.manager)
+        response = self.client.get("/dashboard/")
+        self.assertNotContains(response, 'href="/dashboard/users/"')
+        self.assertNotContains(response, 'href="/dashboard/locations/"')
+
+    def test_the_footer_names_the_role(self):
+        self.client.force_login(self.manager)
+        response = self.client.get("/dashboard/")
+        self.assertContains(response, "Manager")
