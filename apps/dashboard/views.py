@@ -1564,3 +1564,84 @@ def user_reset_password(request, pk):
     return render(request, "dashboard/user_form.html", {
         "form": form, "target": target, "action": "Reset password",
     })
+
+
+# --- Super Admin: locations ---------------------------------------------------
+
+
+@superuser_required
+def location_list(request):
+    return render(request, "dashboard/locations.html", {
+        "locations": Location.objects.prefetch_related("managers").order_by("name"),
+    })
+
+
+@superuser_required
+def location_create(request):
+    if request.method == "POST":
+        name = request.POST.get("name", "").strip()
+        if not name:
+            messages.error(request, "A location needs a name.")
+        else:
+            loc = Location.objects.create(
+                name=name,
+                address=request.POST.get("address", "").strip(),
+                city=request.POST.get("city", "").strip(),
+                state=request.POST.get("state", "").strip()[:2],
+                phone=request.POST.get("phone", "").strip(),
+            )
+            logger.info("Location created: id=%d name=%s by=%s", loc.id, loc.name, request.user)
+            messages.success(request, f"{loc.name} added.")
+            return redirect("dashboard:locations")
+    return render(request, "dashboard/location_form.html", {
+        "action": "Add", "managers": User.objects.order_by("username"),
+    })
+
+
+@superuser_required
+def location_edit(request, pk):
+    loc = get_object_or_404(Location, pk=pk)
+    if request.method == "POST":
+        loc.name = request.POST.get("name", loc.name).strip()
+        loc.address = request.POST.get("address", "").strip()
+        loc.city = request.POST.get("city", "").strip()
+        loc.state = request.POST.get("state", "").strip()[:2]
+        loc.phone = request.POST.get("phone", "").strip()
+        loc.save()
+        # Responsibility only — this does not restrict what anyone can see.
+        loc.managers.set(User.objects.filter(pk__in=request.POST.getlist("managers")))
+        logger.info("Location updated: id=%d name=%s by=%s", loc.id, loc.name, request.user)
+        messages.success(request, f"{loc.name} updated.")
+        return redirect("dashboard:locations")
+    return render(request, "dashboard/location_form.html", {
+        "action": "Edit", "location": loc,
+        "managers": User.objects.order_by("username"),
+        "assigned_ids": list(loc.managers.values_list("id", flat=True)),
+    })
+
+
+@superuser_required
+def location_delete(request, pk):
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+    loc = get_object_or_404(Location, pk=pk)
+    # Refuse rather than cascade: deleting a site should never silently take
+    # employees, shifts, and task history with it.
+    blockers = []
+    employees = Employee.objects.filter(location=loc).count()
+    if employees:
+        blockers.append(f"{employees} employee(s)")
+    tasks = Task.objects.filter(location=loc).count()
+    if tasks:
+        blockers.append(f"{tasks} task(s)")
+    if blockers:
+        messages.error(
+            request,
+            f"{loc.name} still has {' and '.join(blockers)}. Move them first.",
+        )
+        return redirect("dashboard:locations")
+    name = loc.name
+    loc.delete()
+    logger.info("Location removed: %s by=%s", name, request.user)
+    messages.success(request, f"{name} removed.")
+    return redirect("dashboard:locations")

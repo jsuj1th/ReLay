@@ -94,3 +94,60 @@ class ManagerAccountTests(TestCase):
         })
         self.manager.refresh_from_db()
         self.assertTrue(self.manager.check_password("a-fresh-long-passphrase"))
+
+
+class LocationAdminTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.boss = User.objects.create_superuser(
+            username="raj", password="pw", email="raj@example.com",
+        )
+        self.manager = User.objects.create_user(username="priya", password="pw")
+        self.site = Location.objects.create(
+            name="North Clinic", address="1 North St", city="Testville", state="TX",
+        )
+        self.client.force_login(self.boss)
+
+    def test_managers_cannot_open_the_locations_screen(self):
+        self.client.force_login(self.manager)
+        response = self.client.get("/dashboard/locations/")
+        self.assertRedirects(response, "/dashboard/")
+
+    def test_super_admin_sees_the_locations(self):
+        response = self.client.get("/dashboard/locations/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "North Clinic")
+
+    def test_creating_a_location(self):
+        response = self.client.post("/dashboard/locations/new/", {
+            "name": "South Clinic", "address": "2 South St",
+            "city": "Testville", "state": "TX", "phone": "",
+        })
+        self.assertRedirects(response, "/dashboard/locations/")
+        self.assertTrue(Location.objects.filter(name="South Clinic").exists())
+
+    def test_assigning_a_manager_to_a_location(self):
+        self.client.post(f"/dashboard/locations/{self.site.pk}/edit/", {
+            "name": "North Clinic", "address": "1 North St",
+            "city": "Testville", "state": "TX", "phone": "",
+            "managers": [self.manager.pk],
+        })
+        self.assertIn(self.manager, self.site.managers.all())
+
+    def test_removing_an_empty_location(self):
+        response = self.client.post(f"/dashboard/locations/{self.site.pk}/delete/")
+        self.assertRedirects(response, "/dashboard/locations/")
+        self.assertFalse(Location.objects.filter(pk=self.site.pk).exists())
+
+    def test_a_location_with_employees_is_not_removed(self):
+        Employee.objects.create(
+            name="Ada", phone="+15550001111",
+            employee_type=Employee.Type.PROVIDER, location=self.site,
+        )
+        response = self.client.post(f"/dashboard/locations/{self.site.pk}/delete/")
+        self.assertRedirects(response, "/dashboard/locations/")
+        self.assertTrue(Location.objects.filter(pk=self.site.pk).exists())
+
+    def test_location_delete_rejects_get(self):
+        response = self.client.get(f"/dashboard/locations/{self.site.pk}/delete/")
+        self.assertEqual(response.status_code, 405)
