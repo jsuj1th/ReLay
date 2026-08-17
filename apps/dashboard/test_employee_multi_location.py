@@ -68,3 +68,21 @@ class ProviderMultiLocationTests(TestCase):
         r = self.client.get(reverse("dashboard:weekly_planner"), {"location": self.b.id})
         names = {e.name for e in r.context["available_employees"]}
         assert names == {home.name, shared.name}
+
+    def test_provider_without_home_location_uses_first_ticked_site(self):
+        r = self.client.post(reverse("dashboard:employee_create"), {
+            "name": "Dr Roamer",
+            "phone": "+15125550006",
+            "employee_type": "PROVIDER",
+            "location_id": "",
+            "shared_location_ids": [str(self.b.id), str(self.a.id)],
+        })
+        emp = Employee.objects.get(phone="+15125550006")
+        assert emp.location_id == self.b.id
+        assert list(emp.employee_locations.values_list("location_id", flat=True)) == [self.a.id]
+
+    def test_provider_with_no_location_at_all_still_rejected(self):
+        self.client.post(reverse("dashboard:employee_create"), {
+            "name": "Dr Nowhere", "phone": "+15125550007", "employee_type": "PROVIDER",
+        })
+        assert not Employee.objects.filter(phone="+15125550007").exists()

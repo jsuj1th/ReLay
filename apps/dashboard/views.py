@@ -190,6 +190,10 @@ def employee_create(request):
             return render(request, "dashboard/employee_form.html", {"locations": locations, "action": "Add"})
 
         is_location_specific = emp_type in (Employee.Type.PROVIDER, Employee.Type.MEDICAL_ASSISTANT)
+        # Ticking sites without picking a home one is the common case for staff
+        # who split their week; first ticked site becomes the ratio anchor.
+        if is_location_specific and not location_id and shared_location_ids:
+            location_id = shared_location_ids[0]
         if is_location_specific and not location_id:
             messages.error(request, "Providers and Medical Assistants must be assigned to a location.")
             return render(request, "dashboard/employee_form.html", {"locations": locations, "action": "Add"})
@@ -243,6 +247,8 @@ def employee_edit(request, pk):
             emp.phone = phone
             emp.employee_type = emp_type
             is_location_specific = emp_type in (Employee.Type.PROVIDER, Employee.Type.MEDICAL_ASSISTANT)
+            if is_location_specific and not location_id and shared_location_ids:
+                location_id = shared_location_ids[0]
             emp.location_id = location_id if is_location_specific else None
             emp.save()
             logger.info("Employee updated: id=%d name=%s", emp.id, emp.name)
