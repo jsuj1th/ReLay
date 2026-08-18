@@ -32,13 +32,15 @@ def get_active_counts(location_id: int, start_date: date, end_date: date,
     count_unscheduled=False turns that fallback off, for callers that want who
     is actually on duty (the overview) rather than who could be.
     """
+    from django.db.models import Q
     from apps.leaves.models import Leave
     from apps.accounts.models import Employee
     from apps.shifts.models import Shift
 
-    # Employees at this location on leave during the date range
+    # On leave during the date range. Not filtered by location: who is counted
+    # here is decided by the shift below, and a person's home site may not be
+    # the site they're working.
     on_leave_qs = Leave.objects.filter(
-        employee__location_id=location_id,
         status__in=[Leave.Status.APPROVED, Leave.Status.EXTREME],
         start_date__lte=end_date,
         end_date__gte=start_date,
@@ -52,9 +54,14 @@ def get_active_counts(location_id: int, start_date: date, end_date: date,
     # day within [start_date, end_date], not per-date. That's only correct
     # for callers that pass single-day ranges (e.g. evaluate_leave, which
     # iterates day-by-day). A multi-day range here would overcount.
+    # Counted by where the shift IS, not where the person lives on the org
+    # chart: staff who split sites (Ashley at Elgin, home site River Ridge)
+    # must count at the site they're working that day. Shifts predating the
+    # per-shift location fall back to the employee's home site.
     scheduled_ids = set(
         Shift.objects.filter(
-            employee__location_id=location_id,
+            Q(location_id=location_id)
+            | Q(location__isnull=True, employee__location_id=location_id),
             date__gte=start_date,
             date__lte=end_date,
         ).values_list("employee_id", flat=True)
@@ -67,11 +74,13 @@ def get_active_counts(location_id: int, start_date: date, end_date: date,
     if exclude_employee_id is not None and scheduled_ids:
         scheduled_ids.add(exclude_employee_id)
 
-    base_qs = Employee.objects.filter(location_id=location_id, is_active=True)
     # Fallback: only narrow to scheduled employees when shifts exist for the
-    # range. No shifts at all → day not scheduled yet → count everyone.
+    # range. No shifts at all → day not scheduled yet → count everyone whose
+    # home site this is.
     if scheduled_ids or not count_unscheduled:
-        base_qs = base_qs.filter(id__in=scheduled_ids)
+        base_qs = Employee.objects.filter(id__in=scheduled_ids, is_active=True)
+    else:
+        base_qs = Employee.objects.filter(location_id=location_id, is_active=True)
 
     providers = base_qs.filter(
         employee_type=Employee.Type.PROVIDER

@@ -289,3 +289,44 @@ class LeaveClearsShiftsTests(TestCase):
         )
         self.assertFalse(leave.unscheduled_day)
         self.assertEqual(leave.ratio_display, "1P:2MA → 1P:1MA")
+
+
+class RatioCountsShiftLocationTests(TestCase):
+    """Staff who work away from their home site count at the site they're
+    actually scheduled at (Ashley: home River Ridge, working Elgin)."""
+
+    def setUp(self):
+        from apps.locations.models import Location
+        self.home = Location.objects.create(name="River Ridge", address="1", city="Austin", state="TX")
+        self.away = Location.objects.create(name="Elgin", address="2", city="Elgin", state="TX")
+        self.visitor = Employee.objects.create(
+            name="Ashley", phone="+15125559001",
+            employee_type=Employee.Type.MEDICAL_ASSISTANT, location=self.home,
+        )
+        self.local = Employee.objects.create(
+            name="Leandrah", phone="+15125559002",
+            employee_type=Employee.Type.MEDICAL_ASSISTANT, location=self.away,
+        )
+        self.day = date(2026, 8, 18)
+
+    def _shift(self, emp, location):
+        from apps.shifts.models import Shift
+        Shift.objects.create(employee=emp, location=location, date=self.day,
+                             start_time="08:00", end_time="17:00")
+
+    def test_visitor_counts_at_the_site_they_work(self):
+        self._shift(self.visitor, self.away)
+        self._shift(self.local, self.away)
+        assert get_active_counts(self.away.id, self.day, self.day) == (0, 2)
+
+    def test_visitor_does_not_count_at_their_home_site(self):
+        self._shift(self.visitor, self.away)
+        self._shift(self.local, self.away)
+        # home site has shifts elsewhere only — nothing scheduled here
+        assert get_active_counts(self.home.id, self.day, self.day) == (0, 1)
+
+    def test_shift_without_location_falls_back_to_home_site(self):
+        from apps.shifts.models import Shift
+        Shift.objects.create(employee=self.visitor, date=self.day,
+                             start_time="08:00", end_time="17:00")
+        assert get_active_counts(self.home.id, self.day, self.day) == (0, 1)
